@@ -1,0 +1,186 @@
+@import "tailwindcss";
+@import "maplibre-gl/dist/maplibre-gl.css";
+
+/*
+  PlanningNotice tokens. Brand colours are sampled from the logo:
+  forest #106833 (wordmark "Planning"), slate #435967 (wordmark "Notice"),
+  leaf #7db26f (the map), amber #f2a722 (the bell).
+  Category colours are the validated categorical palette, slots 1 to 5 in fixed
+  order, with "Everything else" as a neutral grey. They are never used for text.
+*/
+@theme {
+  --font-sans: "Figtree", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", monospace;
+
+  --color-ink: #15232b;
+  --color-slate: #435967;
+  --color-muted: #586a77;
+  --color-paper: #f3f6f1;
+  --color-panel: #ffffff;
+  --color-hair: #dfe6dc;
+  --color-hair-strong: #c9d4c5;
+
+  --color-forest: #106833;
+  --color-forest-deep: #0b4a25;
+  --color-forest-soft: #e4f1e0;
+  --color-leaf: #7db26f;
+  --color-amber: #f2a722;
+  --color-amber-soft: #fdf2da;
+  --color-amber-ink: #835400;
+  --color-alert: #c2402f;
+  --color-alert-soft: #fbe7e3;
+
+  --color-cat-homes: #257de0;
+  --color-cat-datacentre: #f47230;
+  --color-cat-wind: #00b894;
+  --color-cat-solar: #f2a600;
+  --color-cat-battery: #ee7fac;
+  --color-cat-other: #9aa5ab;
+
+  --shadow-panel: 0 1px 0 rgb(16 40 28 / 0.04), 0 10px 30px -12px rgb(16 40 28 / 0.18);
+  --shadow-press: 0 2px 0 #0b4a25;
+
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 17px base: Tailwind's text-sm becomes about 15px, the smallest size used for captions. */
+html {
+  font-size: 17px;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  color: var(--color-ink);
+  background: var(--color-paper);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.kicker {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Thin scrollbars inside panels */
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-hair-strong) transparent;
+}
+
+/* Entrance motion: rise once, never loop */
+@keyframes pn-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.pn-rise {
+  animation: pn-rise 0.5s var(--ease-out-quint) both;
+}
+
+/* Status dot ring, for a live call */
+@keyframes pn-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 10px transparent;
+  }
+}
+.pn-pulse {
+  animation: pn-pulse 1.6s ease-out infinite;
+}
+
+/* Ringing phone wiggle */
+@keyframes pn-ring {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  10%,
+  30% {
+    transform: rotate(-14deg);
+  }
+  20%,
+  40% {
+    transform: rotate(14deg);
+  }
+  50% {
+    transform: rotate(0);
+  }
+}
+.pn-ring {
+  animation: pn-ring 1.2s ease-in-out infinite;
+  transform-origin: 50% 60%;
+}
+
+/* Spoken-word caret */
+@keyframes pn-caret {
+  50% {
+    opacity: 0;
+  }
+}
+.pn-caret::after {
+  content: "";
+  display: inline-block;
+  width: 0.45em;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  background: currentColor;
+  opacity: 0.55;
+  animation: pn-caret 0.9s steps(1) infinite;
+}
+
+/* Selected application on the map */
+@keyframes pn-beacon {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+.pn-beacon {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 3px solid var(--color-amber);
+  animation: pn-beacon 1.8s ease-out infinite;
+}
+
+/* MapLibre popups in house style */
+.maplibregl-popup-content {
+  border-radius: 12px;
+  padding: 10px 12px;
+  box-shadow: var(--shadow-panel);
+  font-family: var(--font-sans);
+  font-size: 0.88rem;
+  color: var(--color-ink);
+}
+.maplibregl-ctrl-attrib {
+  font-size: 11px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pn-rise,
+  .pn-pulse,
+  .pn-ring,
+  .pn-beacon {
+    animation: none;
+  }
+}
