@@ -2,7 +2,6 @@
 - Live URL: the second-screen map, after the first deploy; also set the repository homepage
 - Video link: after filming, before 26 Jan 2027
 - Hero GIF: record a live call with the map moving beside it; assets/readme/hero.gif
-- Licence: choose an open-source licence, add LICENSE and the License line; the contest needs it shown in the About section
 - Body: the problem, how it works in four steps, architecture, run it, the journey, what this is not, stack, once the build exists
 -->
 
@@ -28,6 +27,10 @@ You sign up for it. Every call opens with your own code word.
 </p>
 
 ---
+
+## License
+
+[Apache-2.0](./LICENSE). Open source and free for commercial use.
 
 <p align="center"><sub>
 PlanningNotice is an independent automated service. It is not a council, and it never asks for money or personal details.<br>
