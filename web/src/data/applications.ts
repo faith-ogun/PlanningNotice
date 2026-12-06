@@ -132,8 +132,8 @@ export const formatShort = (d: Date) => SHORT_FMT.format(d)
 
 export function councilShort(authority: string): string {
   return authority
-    .replace(/ County Council$/, '')
     .replace(/ City and County Council$/, '')
+    .replace(/ County Council$/, '')
     .replace(/ City Council$/, ' City')
     .replace(/^Dun Laoghaire Rathdown$/, 'Dún Laoghaire-Rathdown')
 }

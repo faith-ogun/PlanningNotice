@@ -57,12 +57,15 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-.kicker {
-  font-family: var(--font-mono);
-  font-size: 0.82rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--color-muted);
+/* In the components layer so a colour utility (text-white/70) can override it. */
+@layer components {
+  .kicker {
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
 }
 
 .tabular {

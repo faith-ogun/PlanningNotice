@@ -12,7 +12,8 @@ export function useCallReplay(events: CallEvent[]) {
     return Number.isFinite(n) && n > 0 ? Math.min(n, events.length) : 0
   }) // events fully shown
   const [words, setWords] = useState(0) // words spoken of events[count], when it is speech
-  const [playing, setPlaying] = useState(false)
+  // ?play=1 starts the call as soon as the page opens (the landing page's "Hear the sample call").
+  const [playing, setPlaying] = useState(() => new URLSearchParams(window.location.search).get('play') === '1')
 
   const current = events[count]
   const done = count >= events.length

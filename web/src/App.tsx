@@ -1,30 +1,41 @@
 import { useEffect, useState } from 'react'
-import { List, Loader2, Radio, ShieldCheck, UserPlus, type LucideIcon } from 'lucide-react'
+import { List, Loader2, Radio, UserPlus, type LucideIcon } from 'lucide-react'
 import { loadDataset, type Dataset } from './data/applications'
 import { RESIDENT } from './data/demo'
 import { LiveView } from './views/LiveView'
 import { ApplicationsView } from './views/ApplicationsView'
 import { SignUpView } from './views/SignUpView'
-import { TrustView } from './views/TrustView'
+import { Landing } from './site/Landing'
+import { Technology } from './site/Technology'
 
-type Route = 'live' | 'applications' | 'signup' | 'trust'
-const NAV: [Route, string, LucideIcon][] = [
+type AppRoute = 'live' | 'applications' | 'signup'
+type Route = 'home' | 'technology' | AppRoute
+const NAV: [AppRoute, string, LucideIcon][] = [
   ['live', 'Live', Radio],
   ['applications', 'Register', List],
   ['signup', 'Sign up', UserPlus],
-  ['trust', 'Is it real?', ShieldCheck],
 ]
 
-function readRoute(): { route: Route; id: number | null } {
-  const [, r, id] = window.location.hash.split('/')
-  const route = (NAV.map((n) => n[0]) as string[]).includes(r) ? (r as Route) : 'live'
-  return { route, id: id ? Number(id) : null }
+/**
+ * Hash routes: #/ is the landing page (#/?s=how scrolls to a section), #/technology,
+ * then the app views #/live[/id], #/applications and #/signup. The old #/trust page
+ * now lives on the landing page.
+ */
+function readRoute(): { route: Route; id: number | null; section: string | null } {
+  const hash = window.location.hash.replace(/^#/, '')
+  const [path, query = ''] = hash.split('?')
+  const [, r = '', id] = path.split('/')
+  const section = new URLSearchParams(query).get('s')
+  if (r === 'trust') return { route: 'home', id: null, section: 'trust' }
+  if (r === 'technology') return { route: 'technology', id: null, section: null }
+  if ((NAV.map((n) => n[0]) as string[]).includes(r)) return { route: r as AppRoute, id: id ? Number(id) : null, section: null }
+  return { route: 'home', id: null, section }
 }
 
 export default function App() {
   const [data, setData] = useState<Dataset | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [{ route, id }, setNav] = useState(readRoute)
+  const [{ route, id, section }, setNav] = useState(readRoute)
 
   useEffect(() => {
     loadDataset().then(setData, (e: Error) => setError(e.message))
@@ -33,15 +44,27 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
-  const go = (r: Route, appId?: number) => {
+  const go = (r: AppRoute, appId?: number) => {
     window.location.hash = appId ? `/${r}/${appId}` : `/${r}`
   }
+
+  useEffect(() => {
+    document.title =
+      route === 'home'
+        ? 'PlanningNotice · rings you when something is planned near your home'
+        : route === 'technology'
+          ? 'Technology · PlanningNotice'
+          : `${NAV.find((n) => n[0] === route)?.[1]} · PlanningNotice`
+  }, [route])
+
+  if (route === 'home') return <Landing data={data} scrollTo={section} />
+  if (route === 'technology') return <Technology data={data} />
 
   return (
     <div className="grid h-screen grid-cols-[88px_minmax(0,1fr)] grid-rows-[60px_minmax(0,1fr)] overflow-hidden">
       {/* Rail */}
       <nav aria-label="Main" className="row-span-2 flex flex-col items-center gap-1 bg-forest-deep py-3 text-white">
-        <a href="#/live" className="mb-3 grid size-14 place-items-center rounded-2xl bg-white p-1.5" aria-label="PlanningNotice home">
+        <a href="#/" className="mb-3 grid size-14 place-items-center rounded-2xl bg-white p-1.5" aria-label="PlanningNotice home">
           <img src="/brand/mark.png" alt="" className="w-full" />
         </a>
         {NAV.map(([r, label, Icon]) => (
@@ -100,10 +123,8 @@ export default function App() {
           <LiveView key={id ?? 'live'} data={data} initialSelected={id} />
         ) : route === 'applications' ? (
           <ApplicationsView data={data} onOpen={(appId) => go('live', appId)} />
-        ) : route === 'signup' ? (
-          <SignUpView />
         ) : (
-          <TrustView />
+          <SignUpView />
         )}
       </main>
     </div>
