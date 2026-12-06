@@ -1,4 +1,5 @@
 # private: never in the public repository
+vault/
 CLAUDE.md
 CLAUDE.local.md
 AGENTS.md
@@ -20,3 +21,4 @@ __pycache__/
 .venv/
 node_modules/
 dist/
+.claude/settings.local.json
