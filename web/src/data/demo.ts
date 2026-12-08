@@ -20,8 +20,8 @@ export const RESIDENT = {
 export const DEMO_AUTHORITY = 'Roscommon County Council'
 export const DEMO_REF = '2660613'
 
-/** Proposed ComReg-registered sender name: 3 to 11 characters. */
-export const SMS_SENDER = 'PlanNotice'
+/** Texts come from the line's own number, which the resident saved as a contact at sign-up. */
+export const SMS_SENDER = 'PlanningNotice'
 
 export type CallEvent =
   | { kind: 'status'; status: 'ringing' | 'connected' | 'ended'; at: number; note?: string }

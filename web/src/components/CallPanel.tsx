@@ -164,7 +164,7 @@ export function CallPanel({ call }: { call: Replay }) {
           <div className="pn-rise mx-auto mt-2 w-full max-w-[340px] rounded-[26px] bg-ink p-2.5 shadow-lg">
             <div className="rounded-[20px] bg-white px-3.5 pb-3.5 pt-2.5">
               <div className="mb-2 text-center text-sm text-muted">
-                Text message from <b className="text-ink">{SMS_SENDER}</b>
+                Text message from <b className="text-ink">{SMS_SENDER}</b>, her saved contact
               </div>
               <p className="whitespace-pre-line rounded-2xl rounded-tl-md bg-paper px-3 py-2.5 text-[0.92rem] leading-snug">{DRAFT_SMS}</p>
             </div>

@@ -124,7 +124,7 @@ const STACK: [string, string, Status][] = [
   ['Map', 'MapLibre GL with OpenFreeMap tiles, no key, no tracking', 'built'],
   ['Register reader', 'Python standard library against the ArcGIS FeatureServer', 'built'],
   ['Call', 'Twilio Programmable Voice with ConversationRelay', 'build'],
-  ['Text', 'Twilio Messaging, sender name PlanNotice', 'build'],
+  ['Text', 'Twilio Messaging, from the same number that rings', 'build'],
   ['Call server', 'WebSocket server holding the tools, the rules and the schedule', 'build'],
   ['Language model', 'Writes the sentences; chosen when the call server is built', 'build'],
 ]
