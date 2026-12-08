@@ -27,7 +27,7 @@ export function ApplicationsView({ data, onOpen }: { data: Dataset; onOpen: (id:
   }, [data.apps, cat, council, q])
   const pages = Math.max(1, Math.ceil(rows.length / PAGE))
   const shown = rows.slice(page * PAGE, page * PAGE + PAGE)
-  const { details, loading } = useDetails(shown.map((a) => a.id))
+  const { details, loading } = useDetails(shown)
 
   const reset = () => setPage(0)
 

@@ -124,6 +124,9 @@ def main() -> None:
         day = int(received.strftime("%Y%m%d"))
         authority = (r["PlanningAuthority"] or "").strip()
         newest[authority] = max(newest.get(authority, 0), day)
+        # OBJECTID is only this snapshot's row key: the register renumbers every
+        # record when it is reloaded, so the site looks records up by council and
+        # application number, never by OBJECTID.
         packed.append(
             [
                 r["OBJECTID"],

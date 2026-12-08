@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
-import { fetchDetails, type Detail } from '../data/live'
+import { useEffect, useRef, useState } from 'react'
+import { fetchDetails, type Detail, type RecordRef } from '../data/live'
 
-/** Live details from the national register for a set of applications. */
-export function useDetails(ids: number[]) {
-  const key = ids.join(',')
+/** Live details from the national register for snapshot rows, keyed by row id. */
+export function useDetails(records: RecordRef[]) {
+  const key = records.map((r) => r.id).join(',')
+  const latest = useRef(records)
+  latest.current = records
   const [state, setState] = useState<{ key: string; details: Map<number, Detail>; error: string | null; loading: boolean }>({
     key: '',
     details: new Map(),
@@ -15,7 +17,7 @@ export function useDetails(ids: number[]) {
     if (!key) return
     let live = true
     setState((s) => ({ ...s, loading: true, error: null }))
-    fetchDetails(key.split(',').map(Number))
+    fetchDetails(latest.current)
       .then((details) => live && setState({ key, details, error: null, loading: false }))
       .catch((e: Error) => live && setState((s) => ({ ...s, error: e.message, loading: false })))
     return () => {

@@ -6,7 +6,6 @@ const SERVICE =
   'https://services.arcgis.com/NzlPQPKn5QF9v2US/arcgis/rest/services/IrishPlanningApplications/FeatureServer/0/query'
 
 const FIELDS = [
-  'OBJECTID',
   'PlanningAuthority',
   'ApplicationNumber',
   'DevelopmentDescription',
@@ -23,7 +22,6 @@ const FIELDS = [
 ]
 
 export type Detail = {
-  id: number
   authority: string
   ref: string
   description: string
@@ -38,40 +36,66 @@ export type Detail = {
   link: string | null
 }
 
-const cache = new Map<number, Detail>()
+/**
+ * An application is named by its council and its application number together:
+ * the same number is used by many councils (2660613 by 17 of them), and the
+ * register's OBJECTIDs all change whenever it is reloaded. `id` is only the
+ * row's key in this page's snapshot; it is never sent to the register.
+ */
+export type RecordRef = { id: number; authority: string; ref: string }
+
+const recordKey = (authority: string, ref: string) => `${authority}\u0000${ref}`
+const quote = (s: string) => `'${s.replace(/'/g, "''")}'`
+const cache = new Map<string, Detail>()
 
 const toDate = (v: unknown) => (typeof v === 'number' ? new Date(v) : null)
 const clean = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+$/g, '').trim() : '')
 
-export async function fetchDetails(ids: number[]): Promise<Map<number, Detail>> {
-  const missing = ids.filter((id) => !cache.has(id))
-  for (let i = 0; i < missing.length; i += 100) {
-    const batch = missing.slice(i, i + 100)
-    const params = new URLSearchParams({ objectIds: batch.join(','), outFields: FIELDS.join(','), returnGeometry: 'false', f: 'json' })
-    const res = await fetch(`${SERVICE}?${params}`)
+function toDetail(a: Record<string, unknown>): Detail {
+  return {
+    authority: clean(a.PlanningAuthority),
+    ref: clean(a.ApplicationNumber),
+    description: clean(a.DevelopmentDescription),
+    address: clean(a.DevelopmentAddress),
+    type: clean(a.ApplicationType),
+    status: clean(a.ApplicationStatus),
+    decision: clean(a.Decision),
+    received: toDate(a.ReceivedDate),
+    decisionDue: toDate(a.DecisionDueDate),
+    decided: toDate(a.DecisionDate),
+    siteArea: typeof a.AreaofSite === 'number' && a.AreaofSite > 0 ? a.AreaofSite : null,
+    link: clean(a.LinkAppDetails) || null,
+  }
+}
+
+/** Live details for snapshot rows, keyed by the row's `id`. */
+export async function fetchDetails(records: RecordRef[]): Promise<Map<number, Detail>> {
+  const wanted = new Map(records.map((r) => [recordKey(r.authority, r.ref), r]))
+  const missing = [...wanted.entries()].filter(([k]) => !cache.has(k)).map(([, r]) => r)
+  for (let i = 0; i < missing.length; i += 40) {
+    const batch = missing.slice(i, i + 40)
+    const where = batch.map((r) => `(PlanningAuthority = ${quote(r.authority)} AND ApplicationNumber = ${quote(r.ref)})`).join(' OR ')
+    const params = new URLSearchParams({ where, outFields: FIELDS.join(','), returnGeometry: 'false', f: 'json' })
+    const res = await fetch(SERVICE, { method: 'POST', body: params })
     if (!res.ok) throw new Error(`The planning register did not answer (${res.status})`)
     const body = await res.json()
     if (body.error) throw new Error(body.error.message ?? 'The planning register returned an error')
     for (const f of body.features ?? []) {
-      const a = f.attributes
-      cache.set(a.OBJECTID, {
-        id: a.OBJECTID,
-        authority: clean(a.PlanningAuthority),
-        ref: clean(a.ApplicationNumber),
-        description: clean(a.DevelopmentDescription),
-        address: clean(a.DevelopmentAddress),
-        type: clean(a.ApplicationType),
-        status: clean(a.ApplicationStatus),
-        decision: clean(a.Decision),
-        received: toDate(a.ReceivedDate),
-        decisionDue: toDate(a.DecisionDueDate),
-        decided: toDate(a.DecisionDate),
-        siteArea: typeof a.AreaofSite === 'number' && a.AreaofSite > 0 ? a.AreaofSite : null,
-        link: clean(a.LinkAppDetails) || null,
-      })
+      const d = toDetail(f.attributes)
+      const k = recordKey(d.authority, d.ref)
+      // The server pads some numbers and matches loosely; keep exact matches only.
+      if (!wanted.has(k)) continue
+      // If a council has used a number twice, the most recently received record wins.
+      const prev = cache.get(k)
+      if (!prev || (d.received?.getTime() ?? 0) > (prev.received?.getTime() ?? 0)) cache.set(k, d)
     }
   }
-  return new Map(ids.filter((id) => cache.has(id)).map((id) => [id, cache.get(id)!]))
+  const out = new Map<number, Detail>()
+  for (const r of records) {
+    const d = cache.get(recordKey(r.authority, r.ref))
+    if (d) out.set(r.id, d)
+  }
+  return out
 }
 
 /** A short title from a long council description: what will be built, trimmed. */

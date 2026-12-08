@@ -18,7 +18,7 @@ export function Timeline({
   texted: boolean
   calledNow: boolean
 }) {
-  const { details } = useDetails([app.id])
+  const { details } = useDetails([app])
   const d = details.get(app.id)
   const checking = statusPlain(d?.status || app.status).tone === 'check'
 

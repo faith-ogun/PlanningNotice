@@ -46,7 +46,7 @@ function Nearby({ apps, onSelect, home, everythingKm, bigKm }: Props) {
     [apps, home, everythingKm, bigKm],
   )
   const all5 = useMemo(() => apps.filter((a) => distanceKm(home, [a.lon, a.lat]) <= bigKm).length, [apps, home, bigKm])
-  const { details, loading } = useDetails(near.slice(0, 40).map((n) => n.a.id))
+  const { details, loading } = useDetails(near.slice(0, 40).map((n) => n.a))
 
   return (
     <>
@@ -90,7 +90,7 @@ function Nearby({ apps, onSelect, home, everythingKm, bigKm }: Props) {
 }
 
 function Detail({ app, onSelect, home, today }: Props & { app: Application }) {
-  const { details, loading, error } = useDetails([app.id])
+  const { details, loading, error } = useDetails([app])
   const d = details.get(app.id)
   const [more, setMore] = useState(false)
   const km = distanceKm(home, [app.lon, app.lat])

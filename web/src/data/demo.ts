@@ -1,7 +1,7 @@
 /**
  * The sample resident and the sample call. The resident, her code word and her
  * words on the call are made up. Every fact the line says comes from the council's
- * record for Roscommon County Council application 2660613 (OBJECTID 443261).
+ * record for Roscommon County Council application 2660613.
  */
 
 export const RESIDENT = {
@@ -16,7 +16,8 @@ export const RESIDENT = {
   callHours: 'Weekday evenings, 18:00 to 20:00',
 }
 
-export const DEMO_APP_ID = 443261
+/** The demo application, by council and number (OBJECTIDs change when the register is reloaded). */
+export const DEMO_AUTHORITY = 'Roscommon County Council'
 export const DEMO_REF = '2660613'
 
 /** Proposed ComReg-registered sender name: 3 to 11 characters. */

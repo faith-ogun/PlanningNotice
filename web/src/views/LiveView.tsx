@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Home, Map as MapIcon } from 'lucide-react'
 import { CATEGORY, CATEGORY_ORDER, type Category, type Dataset } from '../data/applications'
-import { CALL, DEMO_APP_ID, RESIDENT } from '../data/demo'
+import { CALL, DEMO_AUTHORITY, DEMO_REF, RESIDENT } from '../data/demo'
 import { useCallReplay } from '../lib/useCallReplay'
 import { CallPanel } from '../components/CallPanel'
 import { MapView, type Camera } from '../components/MapView'
@@ -19,6 +19,7 @@ export function LiveView({ data, initialSelected }: { data: Dataset; initialSele
   const [camera, setCamera] = useState<Camera>(() => ({ kind: initialSelected ? 'app' : 'ireland', key: 0 }))
   const [scope, setScope] = useState<'ireland' | 'home'>(initialSelected ? 'home' : 'ireland')
   const call = useCallReplay(CALL)
+  const demoId = useMemo(() => data.apps.find((a) => a.authority === DEMO_AUTHORITY && a.ref === DEMO_REF)!.id, [data.apps])
   const [legendOpen, setLegendOpen] = useState(true)
   // The key folds away near the home, where the map needs the room.
   useEffect(() => setLegendOpen(scope === 'ireland'), [scope])
@@ -29,18 +30,18 @@ export function LiveView({ data, initialSelected }: { data: Dataset; initialSele
   // The map follows the call.
   useEffect(() => {
     if (call.focus === 'route') {
-      setSelectedId(DEMO_APP_ID)
+      setSelectedId(demoId)
       setScope('home')
       move('route')
     } else if (call.focus === 'app') {
-      setSelectedId(DEMO_APP_ID)
+      setSelectedId(demoId)
       setScope('home')
       move('app')
     }
-  }, [call.focus])
+  }, [call.focus, demoId])
 
   const selected = selectedId != null ? (data.byId.get(selectedId) ?? null) : null
-  const timelineApp = selected ?? data.byId.get(DEMO_APP_ID)!
+  const timelineApp = selected ?? data.byId.get(demoId)!
 
   const toggle = (c: Category) =>
     setEnabled((prev) => {
@@ -114,7 +115,7 @@ export function LiveView({ data, initialSelected }: { data: Dataset; initialSele
             }}
             home={RESIDENT.home}
             rings={RINGS}
-            showRoute={selectedId === DEMO_APP_ID && call.started}
+            showRoute={selectedId === demoId && call.started}
             camera={camera}
           />
           {scope === 'ireland' && !selected ? (
@@ -152,9 +153,9 @@ export function LiveView({ data, initialSelected }: { data: Dataset; initialSele
         <Timeline
           app={timelineApp}
           meta={data.meta}
-          called={timelineApp.id === DEMO_APP_ID && (call.status === 'connected' || call.status === 'ended')}
-          calledNow={timelineApp.id === DEMO_APP_ID && call.status === 'ringing'}
-          texted={timelineApp.id === DEMO_APP_ID && call.smsSent}
+          called={timelineApp.id === demoId && (call.status === 'connected' || call.status === 'ended')}
+          calledNow={timelineApp.id === demoId && call.status === 'ringing'}
+          texted={timelineApp.id === demoId && call.smsSent}
         />
       </div>
 
