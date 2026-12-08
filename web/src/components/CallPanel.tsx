@@ -103,7 +103,7 @@ export function CallPanel({ call }: { call: Replay }) {
   }, [call.visible.length, call.speaking?.text])
 
   return (
-    <section aria-label="Live call" className="flex h-full min-h-0 flex-col border-l border-hair bg-panel">
+    <section aria-label="Live call" className="flex h-full min-h-0 flex-col border-t border-hair bg-panel lg:border-l lg:border-t-0">
       {/* Call header */}
       <header className="border-b border-hair px-5 pb-4 pt-4">
         <div className="flex items-center justify-between">

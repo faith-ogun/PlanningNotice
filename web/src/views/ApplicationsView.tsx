@@ -33,7 +33,7 @@ export function ApplicationsView({ data, onOpen }: { data: Dataset; onOpen: (id:
 
   return (
     <div className="scroll-thin h-full overflow-y-auto">
-      <div className="mx-auto max-w-[1280px] px-8 py-7">
+      <div className="mx-auto max-w-[1280px] px-4 py-6 sm:px-8 sm:py-7">
         <div className="kicker">The national register, past year</div>
         <h1 className="mt-1 text-[2.1rem] font-black leading-tight tracking-tight">Every application PlanningNotice reads</h1>
         <p className="mt-1 max-w-5xl text-lg text-slate">
@@ -87,8 +87,8 @@ export function ApplicationsView({ data, onOpen }: { data: Dataset; onOpen: (id:
           </label>
         </div>
 
-        <div className="mt-4 overflow-hidden rounded-2xl border border-hair bg-panel shadow-[var(--shadow-panel)]">
-          <table className="w-full text-left">
+        <div className="scroll-thin mt-4 overflow-x-auto rounded-2xl border border-hair bg-panel shadow-[var(--shadow-panel)]">
+          <table className="w-full min-w-[760px] text-left">
             <thead className="border-b border-hair bg-paper/70">
               <tr className="text-sm text-muted">
                 <th className="px-4 py-2.5 font-semibold">Received</th>

@@ -37,12 +37,12 @@ export function Timeline({
   ]
 
   return (
-    <section aria-label="Timeline" className="border-t border-hair bg-panel px-5 py-3">
-      <div className="mb-2 flex items-baseline gap-3">
+    <section aria-label="Timeline" className="scroll-thin overflow-x-auto border-t border-hair bg-panel px-5 py-3">
+      <div className="mb-2 flex flex-wrap items-baseline gap-x-3">
         <span className="kicker">Timeline · {app.ref}</span>
         <span className="text-sm text-muted">It rings again the day a closing date appears, and a week before it.</span>
       </div>
-      <ol className="grid grid-cols-6">
+      <ol className="grid min-w-[640px] grid-cols-6">
         {steps.map((s, i) => {
           const Icon = s.icon
           return (

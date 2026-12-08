@@ -1,5 +1,4 @@
 <!-- README open items (clear each line when done, delete the block when empty):
-- Live URL: the second-screen map, after the first deploy; also set the repository homepage
 - Video link: after filming, before 26 Jan 2027
 - Hero GIF: record a live call with the map moving beside it; assets/readme/hero.gif
 - Body: the problem, how it works in four steps, architecture, run it, the journey, what this is not, stack, once the build exists
@@ -23,7 +22,7 @@ You sign up for it. Every call opens with your own code word.
 </p>
 
 <p align="center">
-<b>Live:</b> <i>link on submission</i> · <b>Video:</b> <i>link on submission</i>
+<b>Live:</b> <a href="https://planningnotice.web.app">planningnotice.web.app</a> · <b>Video:</b> <i>link on submission</i>
 </p>
 
 ---

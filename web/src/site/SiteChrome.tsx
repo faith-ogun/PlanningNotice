@@ -1,4 +1,5 @@
-import { ArrowRight } from 'lucide-react'
+import { useState } from 'react'
+import { ArrowRight, Menu, X } from 'lucide-react'
 
 /** GitHub's mark (lucide no longer ships brand icons). */
 export function Github({ className = '' }: { className?: string }) {
@@ -11,58 +12,90 @@ export function Github({ className = '' }: { className?: string }) {
 
 export const REPO = 'https://github.com/faith-ogun/PlanningNotice'
 
+export type SitePage = 'home' | 'technology' | 'security' | 'terms' | 'privacy'
+
 function scrollToId(id: string) {
   document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
-export function SiteNav({ page }: { page: 'home' | 'technology' }) {
-  const section = (id: string, label: string) =>
-    page === 'home' ? (
-      <button onClick={() => scrollToId(id)} className="rounded-lg px-3 py-2 font-semibold text-slate hover:bg-forest-soft hover:text-forest-deep">
-        {label}
-      </button>
-    ) : (
-      <a href={`#/?s=${id}`} className="rounded-lg px-3 py-2 font-semibold text-slate hover:bg-forest-soft hover:text-forest-deep">
-        {label}
+const LINK = 'rounded-lg px-3 py-2 font-semibold hover:bg-forest-soft hover:text-forest-deep'
+
+export function SiteNav({ page }: { page: SitePage }) {
+  const [open, setOpen] = useState(false)
+  const pageLink = (to: SitePage, label: string) => (
+    <a href={`#/${to}`} aria-current={page === to ? 'page' : undefined} className={`${LINK} ${page === to ? 'text-forest-deep' : 'text-slate'}`}>
+      {label}
+    </a>
+  )
+  const links = (
+    <>
+      {page === 'home' ? (
+        <button onClick={() => (setOpen(false), scrollToId('how'))} className={`${LINK} text-left text-slate`}>
+          How it works
+        </button>
+      ) : (
+        <a href="#/?s=how" className={`${LINK} text-slate`}>
+          How it works
+        </a>
+      )}
+      {pageLink('security', 'Security')}
+      {pageLink('technology', 'Technology')}
+      <a href={REPO} target="_blank" rel="noreferrer" className={`${LINK} inline-flex items-center gap-1.5 text-slate`}>
+        <Github className="size-4" /> Code
       </a>
-    )
+    </>
+  )
   return (
     <header className="sticky top-0 z-30 border-b border-hair/80 bg-paper/85 backdrop-blur">
-      <div className="mx-auto flex h-[72px] max-w-[1320px] items-center gap-2 px-8">
-        <a href="#/" className="mr-4 flex items-center gap-2.5" aria-label="PlanningNotice home">
-          <img src="/brand/mark.png" alt="" className="h-9 w-auto" />
-          <span className="text-[1.45rem] font-extrabold tracking-tight">
+      <div className="mx-auto flex h-[64px] max-w-[1320px] items-center gap-2 px-5 sm:h-[72px] sm:px-8">
+        <a href="#/" className="mr-4 flex shrink-0 items-center gap-2.5" aria-label="PlanningNotice home">
+          <img src="/brand/mark.png" alt="" className="h-8 w-auto sm:h-9" />
+          <span className="text-[1.3rem] font-extrabold tracking-tight sm:text-[1.45rem]">
             <span className="text-forest">Planning</span>
             <span className="text-slate">Notice</span>
           </span>
         </a>
-        {section('how', 'How it works')}
-        {section('trust', 'Is the call real?')}
-        <a
-          href="#/technology"
-          aria-current={page === 'technology' ? 'page' : undefined}
-          className={`rounded-lg px-3 py-2 font-semibold hover:bg-forest-soft hover:text-forest-deep ${page === 'technology' ? 'text-forest-deep' : 'text-slate'}`}
-        >
-          Technology
-        </a>
-        <a href={REPO} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 font-semibold text-slate hover:bg-forest-soft hover:text-forest-deep">
-          <Github className="size-4" /> Code
-        </a>
+        <nav aria-label="Site" className="hidden items-center gap-1 md:flex">
+          {links}
+        </nav>
         <a
           href="#/live"
-          className="ml-auto inline-flex items-center gap-2 rounded-xl bg-forest px-4 py-2.5 font-bold text-white shadow-[var(--shadow-press)] transition hover:bg-forest-deep active:translate-y-px active:shadow-none"
+          className="ml-auto hidden items-center gap-2 rounded-xl bg-forest px-4 py-2.5 font-bold text-white shadow-[var(--shadow-press)] transition hover:bg-forest-deep active:translate-y-px active:shadow-none sm:inline-flex"
         >
           Open the live map <ArrowRight className="size-4" />
         </a>
+        <button
+          onClick={() => setOpen((o) => !o)}
+          aria-expanded={open}
+          aria-label="Menu"
+          className="ml-auto grid size-11 place-items-center rounded-xl border border-hair-strong bg-panel text-ink sm:ml-2 md:hidden"
+        >
+          {open ? <X className="size-5" /> : <Menu className="size-5" />}
+        </button>
       </div>
+      {open && (
+        <nav aria-label="Site" className="pn-rise flex flex-col gap-1 border-t border-hair bg-paper px-5 pb-4 pt-2 md:hidden">
+          {links}
+          <a href="#/live" className="mt-2 inline-flex items-center justify-center gap-2 rounded-xl bg-forest px-4 py-3 font-bold text-white">
+            Open the live map <ArrowRight className="size-4" />
+          </a>
+        </nav>
+      )}
     </header>
   )
 }
 
+const FOOTER_PAGES: [string, string][] = [
+  ['#/security', 'Security'],
+  ['#/technology', 'Technology'],
+  ['#/privacy', 'Privacy'],
+  ['#/terms', 'Terms'],
+]
+
 export function SiteFooter() {
   return (
     <footer className="border-t border-hair bg-panel">
-      <div className="mx-auto grid max-w-[1320px] grid-cols-[1.2fr_1fr_1fr] gap-10 px-8 py-10">
+      <div className="grid-cols-1 mx-auto grid max-w-[1320px] gap-10 px-5 py-10 sm:px-8 md:grid-cols-2 lg:grid-cols-[1.2fr_1fr_1fr_0.6fr]">
         <div>
           <div className="flex items-center gap-2.5">
             <img src="/brand/mark.png" alt="" className="h-8 w-auto" />
@@ -92,10 +125,22 @@ export function SiteFooter() {
             .
           </p>
           <p className="mt-2">
-            <a href={REPO} className="inline-flex items-center gap-1.5 font-semibold text-forest hover:underline">
-              <Github className="size-4" /> github.com/faith-ogun/PlanningNotice
+            <a href={REPO} className="pn-wrap inline-flex items-center gap-1.5 font-semibold text-forest hover:underline">
+              <Github className="size-4 shrink-0" /> github.com/faith-ogun/PlanningNotice
             </a>
           </p>
+        </div>
+        <div>
+          <div className="kicker mb-2">Pages</div>
+          <ul className="grid gap-1.5">
+            {FOOTER_PAGES.map(([href, label]) => (
+              <li key={href}>
+                <a href={href} className="font-semibold text-slate hover:text-forest hover:underline">
+                  {label}
+                </a>
+              </li>
+            ))}
+          </ul>
         </div>
       </div>
     </footer>

@@ -17,6 +17,7 @@ import {
 import { BIG, CATEGORY, councilShort, formatDate, keyToDate, submissionDeadline, type Dataset } from '../data/applications'
 import { CALL } from '../data/demo'
 import { Github, REPO, SiteFooter, SiteNav } from './SiteChrome'
+import { Reveal } from '../lib/motion'
 
 type Status = 'built' | 'build' | 'resident'
 
@@ -50,9 +51,9 @@ function Part({ icon: Icon, title, status, tone = 'panel', children }: { icon: L
 
 function Link({ label }: { label: string }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-1.5 px-1 text-center">
-      <ArrowLeftRight className="size-6 text-forest" />
-      <span className="max-w-[5rem] font-mono text-[0.74rem] leading-tight text-muted">{label}</span>
+    <div className="flex flex-row items-center justify-center gap-2 px-1 py-1 text-center lg:flex-col lg:gap-1.5 lg:py-0">
+      <ArrowLeftRight className="size-6 rotate-90 text-forest lg:rotate-0" />
+      <span className="font-mono text-[0.74rem] leading-tight text-muted lg:max-w-[5rem]">{label}</span>
     </div>
   )
 }
@@ -60,11 +61,15 @@ function Link({ label }: { label: string }) {
 function Section({ id, kicker, title, intro, children, band = false }: { id?: string; kicker: string; title: string; intro?: ReactNode; children: ReactNode; band?: boolean }) {
   return (
     <section id={id} className={band ? 'border-y border-hair bg-panel' : ''}>
-      <div className="mx-auto max-w-[1320px] px-8 py-16">
-        <div className="kicker">{kicker}</div>
-        <h2 className="mt-2 text-[2.2rem] font-black leading-tight tracking-tight">{title}</h2>
-        {intro && <p className="mt-3 max-w-5xl text-lg leading-relaxed text-slate">{intro}</p>}
-        <div className="mt-8">{children}</div>
+      <div className="mx-auto max-w-[1320px] px-5 py-16 sm:px-8">
+        <Reveal>
+          <div className="kicker">{kicker}</div>
+          <h2 className="mt-2 text-[2rem] font-black leading-tight tracking-tight sm:text-[2.2rem]">{title}</h2>
+          {intro && <p className="mt-3 max-w-5xl text-lg leading-relaxed text-slate">{intro}</p>}
+        </Reveal>
+        <Reveal delay={80} className="mt-8">
+          {children}
+        </Reveal>
       </div>
     </section>
   )
@@ -94,7 +99,7 @@ const CODE_DECIDES = [
   'The facts the line may say, and where each came from',
   'The closing date, by the statutory rule',
   'What goes in the text, and that it carries no link',
-  'The nine rules under “Is the call real?”',
+  'The nine rules on the Security page',
 ]
 const MODEL_SAYS = [
   'Turns the facts it is given into short spoken sentences',
@@ -149,15 +154,15 @@ export function Technology({ data }: { data: Dataset | null }) {
   const received = new Date(Date.UTC(2027, 0, 15))
 
   return (
-    <div className="min-h-screen bg-paper">
+    <div className="min-h-screen overflow-x-clip bg-paper">
       <SiteNav page="technology" />
 
       {/* Hero */}
       <section className="relative overflow-hidden">
         <div aria-hidden className="pointer-events-none absolute inset-0" style={{ background: 'radial-gradient(56rem 26rem at 90% -20%, rgb(125 178 111 / .2), transparent 70%)' }} />
-        <div className="relative mx-auto max-w-[1320px] px-8 pb-10 pt-14">
+        <div className="pn-rise relative mx-auto max-w-[1320px] px-5 pb-10 pt-12 sm:px-8 sm:pt-14">
           <div className="kicker">Technology</div>
-          <h1 className="mt-3 max-w-5xl text-[3.2rem] font-black leading-[1.05] tracking-[-0.03em]">
+          <h1 className="mt-3 max-w-5xl text-[2.4rem] font-black leading-[1.05] tracking-[-0.03em] sm:text-[3.2rem]">
             The code decides what is true. <span className="text-forest">The model only says it.</span>
           </h1>
           <p className="mt-5 max-w-5xl text-xl leading-relaxed text-slate">
@@ -173,7 +178,7 @@ export function Technology({ data }: { data: Dataset | null }) {
         title="Four parts and a second screen"
         intro="Built means it runs today, on this site. In build means it is being written for January 2027."
       >
-        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1.15fr)_auto_minmax(0,1fr)] items-stretch gap-2">
+        <div className="grid-cols-1 grid items-stretch gap-2 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1.15fr)_auto_minmax(0,1fr)]">
           <Part icon={Phone} title="The resident's phone" status="resident">
             Any phone, landline included. She hears the call, can talk over it, and gets the draft by text.
           </Part>
@@ -192,18 +197,18 @@ export function Technology({ data }: { data: Dataset | null }) {
             National Planning Applications on data.gov.ie, published as an ArcGIS service under CC BY 4.0. Read by the project's register reader.
           </Part>
         </div>
-        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1.15fr)_auto_minmax(0,1fr)] gap-2">
-          <div className="col-start-5 flex flex-col items-center py-2">
+        <div className="grid-cols-1 grid gap-2 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1.15fr)_auto_minmax(0,1fr)]">
+          <div className="flex flex-col items-center py-2 lg:col-start-5">
             <ArrowDown className="size-6 text-forest" />
             <span className="font-mono text-[0.78rem] text-muted">call events</span>
           </div>
         </div>
-        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1.15fr)_auto_minmax(0,1fr)] gap-2">
-          <div className="col-span-3 self-center pr-6 text-right text-lg leading-relaxed text-slate">
+        <div className="grid-cols-1 grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1.15fr)_auto_minmax(0,1fr)] lg:gap-2">
+          <div className="order-2 self-center text-lg leading-relaxed text-slate lg:order-none lg:col-span-3 lg:pr-6 lg:text-right">
             The screens you can open today replay a sample call from the same events the call server will send, so the live call drops into a screen that already
             works.
           </div>
-          <div className="col-start-5 col-span-3">
+          <div className="lg:col-span-3 lg:col-start-5">
             <Part icon={MapIcon} title="The web screens" status="built">
               The live map, the register and sign-up. During a call the map follows the line: her home, the route to the site, the application.
             </Part>
@@ -213,7 +218,7 @@ export function Technology({ data }: { data: Dataset | null }) {
 
       {/* The split */}
       <Section band kicker="The rule" title="What the code decides, and what the model does">
-        <div className="grid grid-cols-2 gap-5">
+        <div className="grid-cols-1 grid gap-5 lg:grid-cols-2">
           <div className="rounded-2xl border border-forest bg-forest-soft p-6">
             <div className="flex items-center gap-3">
               <span className="grid size-11 place-items-center rounded-xl bg-forest text-white">
@@ -256,11 +261,11 @@ export function Technology({ data }: { data: Dataset | null }) {
         title="A call is a list of events"
         intro="Everything that happens on a call is one event in order. The screens draw from the stream, the transcript is the stream, and a test can replay it."
       >
-        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] gap-6">
+        <div className="grid-cols-1 grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
           <div className="grid content-start gap-2">
             {EVENT_KINDS.map(([k, d]) => (
               <div key={k} className="flex items-baseline gap-4 rounded-xl border border-hair bg-panel px-4 py-3">
-                <code className="w-24 shrink-0 font-mono font-semibold text-forest-deep">{k}</code>
+                <code className="w-20 shrink-0 font-mono font-semibold text-forest-deep sm:w-24">{k}</code>
                 <span className="leading-snug text-slate">{d}</span>
               </div>
             ))}
@@ -277,7 +282,7 @@ export function Technology({ data }: { data: Dataset | null }) {
         </div>
 
         <h3 className="mt-12 text-xl font-extrabold">The four tools the call server runs</h3>
-        <div className="mt-4 grid grid-cols-4 gap-4">
+        <div className="grid-cols-1 mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {TOOLS.map(([name, input, body]) => (
             <div key={name} className="flex flex-col rounded-2xl border border-hair bg-panel p-5 shadow-[var(--shadow-panel)]">
               <code className="font-mono text-[1.02rem] font-semibold text-forest-deep">{name}</code>
@@ -309,7 +314,7 @@ export function Technology({ data }: { data: Dataset | null }) {
           </>
         }
       >
-        <div className="grid grid-cols-3 gap-5">
+        <div className="grid-cols-1 grid gap-5 lg:grid-cols-3">
           <div className="rounded-2xl border border-hair bg-paper p-6">
             <div className="flex items-center gap-3">
               <span className="grid size-11 place-items-center rounded-xl bg-forest-soft text-forest">
@@ -400,7 +405,7 @@ export function Technology({ data }: { data: Dataset | null }) {
                 const rows = fresh.filter((f) => f.days >= lo && f.days <= hi)
                 if (!rows.length) return null
                 return (
-                  <div key={label} className="grid grid-cols-[13rem_minmax(0,1fr)] items-start gap-4 rounded-xl bg-panel px-4 py-3 ring-1 ring-hair">
+                  <div key={label} className="grid-cols-1 grid items-start gap-2 rounded-xl bg-panel px-4 py-3 ring-1 ring-hair sm:grid-cols-[13rem_minmax(0,1fr)] sm:gap-4">
                     <div className="flex items-center gap-2.5 pt-1">
                       <span className={`size-2.5 rounded-full ${tone === 'ok' ? 'bg-forest' : 'bg-amber'}`} />
                       <span className="font-bold">{label}</span>
@@ -422,7 +427,7 @@ export function Technology({ data }: { data: Dataset | null }) {
                 )
               })}
               {!('Cork City Council' in (data?.meta.newestByAuthority ?? {})) && (
-                <div className="grid grid-cols-[13rem_minmax(0,1fr)] items-start gap-4 rounded-xl bg-panel px-4 py-3 ring-1 ring-hair">
+                <div className="grid-cols-1 grid items-start gap-2 rounded-xl bg-panel px-4 py-3 ring-1 ring-hair sm:grid-cols-[13rem_minmax(0,1fr)] sm:gap-4">
                   <div className="flex items-center gap-2.5 pt-1">
                     <span className="size-2.5 rounded-full bg-alert" />
                     <span className="font-bold">None in the past year</span>
@@ -441,9 +446,9 @@ export function Technology({ data }: { data: Dataset | null }) {
       <Section kicker="Stack" title="What it runs on">
         <div className="overflow-hidden rounded-2xl border border-hair bg-panel shadow-[var(--shadow-panel)]">
           {STACK.map(([layer, tech, s], i) => (
-            <div key={layer} className={`grid grid-cols-[14rem_minmax(0,1fr)_auto] items-center gap-6 px-6 py-4 ${i ? 'border-t border-hair' : ''}`}>
+            <div key={layer} className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-1 px-5 py-4 sm:px-6 md:grid-cols-[14rem_minmax(0,1fr)_auto] ${i ? 'border-t border-hair' : ''}`}>
               <b className="text-lg">{layer}</b>
-              <span className="text-lg text-slate">{tech}</span>
+              <span className="order-3 col-span-2 text-lg text-slate md:order-none md:col-span-1">{tech}</span>
               <Chip s={s} />
             </div>
           ))}

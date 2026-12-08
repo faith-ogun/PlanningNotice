@@ -68,6 +68,20 @@ body {
   }
 }
 
+/* Plain-language pages: paragraphs and links inside the numbered cards */
+.doc-body p + p,
+.doc-body ul + p,
+.doc-body p + ul {
+  margin-top: 0.75rem;
+}
+.doc-body a {
+  color: var(--color-forest);
+  font-weight: 600;
+}
+.doc-body a:hover {
+  text-decoration: underline;
+}
+
 .tabular {
   font-variant-numeric: tabular-nums;
 }
@@ -179,11 +193,84 @@ body {
   font-size: 11px;
 }
 
+/* Scroll entrance: rises once when it first comes into view (lib/motion.tsx) */
+.pn-reveal {
+  opacity: 0;
+  transform: translateY(18px);
+  transition:
+    opacity 0.7s var(--ease-out-quint),
+    transform 0.7s var(--ease-out-quint);
+}
+.pn-reveal.is-in {
+  opacity: 1;
+  transform: none;
+}
+
+/* Rings spreading from a point, like a phone ringing: behind the hero */
+@keyframes pn-ripple {
+  0% {
+    transform: translate(-50%, -50%) scale(0.2);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0;
+  }
+}
+.pn-ripple {
+  position: absolute;
+  border-radius: 9999px;
+  border: 1.5px solid currentColor;
+  transform: translate(-50%, -50%) scale(0.2);
+  animation: pn-ripple 6s var(--ease-out-quint) infinite;
+}
+
+/* Crossfade between the still and the live demo */
+.pn-fade {
+  transition: opacity 0.8s ease;
+}
+
+/* Dashed line that draws itself */
+@keyframes pn-dash {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* Gentle bob for floating cards */
+@keyframes pn-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+.pn-float {
+  animation: pn-float 5s ease-in-out infinite;
+}
+
+/* Long words and paths wrap inside their box */
+.pn-wrap {
+  overflow-wrap: anywhere;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pn-rise,
   .pn-pulse,
   .pn-ring,
-  .pn-beacon {
+  .pn-beacon,
+  .pn-ripple,
+  .pn-float {
     animation: none;
+  }
+  .pn-reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
   }
 }

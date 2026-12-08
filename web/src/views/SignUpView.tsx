@@ -27,7 +27,7 @@ export function SignUpView() {
 
   return (
     <div className="scroll-thin h-full overflow-y-auto">
-      <div className="mx-auto grid max-w-[1280px] grid-cols-[minmax(0,1fr)_400px] gap-8 px-8 py-7">
+      <div className="mx-auto grid max-w-[1280px] grid-cols-1 gap-8 px-4 py-6 sm:px-8 sm:py-7 lg:grid-cols-[minmax(0,1fr)_400px]">
         <div>
           <div className="kicker">Sign up · about two minutes</div>
           <h1 className="mt-1 text-[2.1rem] font-black leading-tight tracking-tight">Hear about planning near your home</h1>

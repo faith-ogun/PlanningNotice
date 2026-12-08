@@ -15,7 +15,15 @@ type Props = {
   rings: { km: number; label: string }[]
   showRoute: boolean
   camera: Camera
+  /** A small map inside a page: no zoom buttons, the page keeps the scroll wheel, and touch scrolls the page. */
+  embedded?: boolean
+  /** Padding when the whole country is shown, and when the camera frames her home and the application. */
+  fitPadding?: maplibregl.PaddingOptions
+  routePadding?: maplibregl.PaddingOptions
 }
+
+const FIT_PADDING = { top: 30, bottom: 30, left: 30, right: 320 }
+const ROUTE_PADDING = { top: 110, bottom: 110, left: 440, right: 110 }
 
 const STYLE = 'https://tiles.openfreemap.org/styles/positron'
 
@@ -64,7 +72,20 @@ function beaconElement(): HTMLElement {
   return el
 }
 
-export function MapView({ apps, byId, enabled, selectedId, onSelect, home, rings, showRoute, camera }: Props) {
+export function MapView({
+  apps,
+  byId,
+  enabled,
+  selectedId,
+  onSelect,
+  home,
+  rings,
+  showRoute,
+  camera,
+  embedded = false,
+  fitPadding = FIT_PADDING,
+  routePadding = ROUTE_PADDING,
+}: Props) {
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const beacon = useRef<maplibregl.Marker | null>(null)
@@ -78,17 +99,23 @@ export function MapView({ apps, byId, enabled, selectedId, onSelect, home, rings
       container: container.current!,
       style: STYLE,
       bounds: IRELAND_BOUNDS,
-      fitBoundsOptions: { padding: { top: 30, bottom: 30, left: 30, right: 320 } },
+      fitBoundsOptions: { padding: fitPadding },
       attributionControl: { compact: true },
+      scrollZoom: !embedded,
+      // On a phone the embedded map leaves one-finger scrolling to the page.
+      dragPan: !(embedded && window.matchMedia('(pointer: coarse)').matches),
+      touchZoomRotate: !embedded,
       maxBounds: [
         [-18, 48.5],
         [4, 58.5],
       ],
     })
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
+    if (!embedded) map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
     mapRef.current = map
 
     map.on('load', () => {
+      // A small embedded map starts with its credits folded into the (i) button.
+      if (embedded) container.current?.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show')
       map.addSource('apps', {
         type: 'geojson',
         data: {
@@ -301,7 +328,7 @@ export function MapView({ apps, byId, enabled, selectedId, onSelect, home, rings
     if (!ready || !map) return
     const a = selectedId != null ? byId.get(selectedId) : undefined
     const opts = { duration: 1800, essential: true }
-    if (camera.kind === 'ireland') map.fitBounds(IRELAND_BOUNDS, { padding: { top: 30, bottom: 30, left: 30, right: 320 }, ...opts })
+    if (camera.kind === 'ireland') map.fitBounds(IRELAND_BOUNDS, { padding: fitPadding, ...opts })
     else if (camera.kind === 'home') map.flyTo({ center: home, zoom: 11.2, ...opts })
     else if ((camera.kind === 'route' || camera.kind === 'app') && a)
       map.fitBounds(
@@ -309,7 +336,7 @@ export function MapView({ apps, byId, enabled, selectedId, onSelect, home, rings
           [Math.min(home[0], a.lon), Math.min(home[1], a.lat)],
           [Math.max(home[0], a.lon), Math.max(home[1], a.lat)],
         ],
-        { padding: { top: 110, bottom: 110, left: 440, right: 110 }, maxZoom: camera.kind === 'app' ? 14 : 13, ...opts },
+        { padding: routePadding, maxZoom: camera.kind === 'app' ? 14 : 13, ...opts },
       )
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, camera.key])

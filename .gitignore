@@ -21,4 +21,6 @@ __pycache__/
 .venv/
 node_modules/
 dist/
+.firebase/
+firebase-debug.log
 .claude/settings.local.json

@@ -5,15 +5,16 @@ import type { CallEvent } from '../data/demo'
  * Plays a call as a stream of events. The same event shapes will come from the
  * ConversationRelay bridge when Twilio is wired; until then this replays the sample.
  */
-export function useCallReplay(events: CallEvent[]) {
+export function useCallReplay(events: CallEvent[], { fromUrl = true }: { fromUrl?: boolean } = {}) {
   // ?step=N opens the call with N events already shown: for stills and the demo video.
   const [count, setCount] = useState(() => {
+    if (!fromUrl) return 0
     const n = Number(new URLSearchParams(window.location.search).get('step'))
     return Number.isFinite(n) && n > 0 ? Math.min(n, events.length) : 0
   }) // events fully shown
   const [words, setWords] = useState(0) // words spoken of events[count], when it is speech
   // ?play=1 starts the call as soon as the page opens (the landing page's "Hear the sample call").
-  const [playing, setPlaying] = useState(() => new URLSearchParams(window.location.search).get('play') === '1')
+  const [playing, setPlaying] = useState(() => fromUrl && new URLSearchParams(window.location.search).get('play') === '1')
 
   const current = events[count]
   const done = count >= events.length
@@ -94,11 +95,20 @@ export function useCallReplay(events: CallEvent[]) {
     setWords(0)
     setPlaying(true)
   }, [])
+  /** Jump to the moment just before event n; with `andPlay`, play on from there. */
+  const seek = useCallback(
+    (n: number, andPlay = false) => {
+      setCount(Math.max(0, Math.min(events.length, n)))
+      setWords(0)
+      if (andPlay) setPlaying(true)
+    },
+    [events.length],
+  )
   const step = useCallback(() => {
     setPlaying(false)
     setWords(0)
     setCount((c) => Math.min(events.length, c + 1))
   }, [events.length])
 
-  return { visible, speaking, playing, done, status, focus, clock, codeWordHeard: Boolean(codeWordHeard), smsSent, play, pause, restart, step, started: count > 0 || words > 0 }
+  return { visible, speaking, playing, done, status, focus, clock, codeWordHeard: Boolean(codeWordHeard), smsSent, play, pause, restart, step, seek, count, started: count > 0 || words > 0 }
 }

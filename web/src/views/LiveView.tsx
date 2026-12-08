@@ -22,10 +22,12 @@ export function LiveView({ data, initialSelected }: { data: Dataset; initialSele
   const demoId = useMemo(() => data.apps.find((a) => a.authority === DEMO_AUTHORITY && a.ref === DEMO_REF)!.id, [data.apps])
   const [legendOpen, setLegendOpen] = useState(true)
   // The key folds away near the home, where the map needs the room.
-  useEffect(() => setLegendOpen(scope === 'ireland'), [scope])
+  useEffect(() => setLegendOpen(scope === 'ireland' && window.innerWidth >= 1024), [scope])
   const today = useMemo(() => new Date(data.meta.fetched), [data.meta.fetched])
 
   const move = (kind: Camera['kind']) => setCamera((c) => ({ kind, key: c.key + 1 }))
+  // Below 1024 px the side panel is hidden and the call sits under the map, so the camera needs no room beside it.
+  const phone = useMemo(() => window.innerWidth < 1024, [])
 
   // The map follows the call.
   useEffect(() => {
@@ -52,7 +54,7 @@ export function LiveView({ data, initialSelected }: { data: Dataset; initialSele
     })
 
   return (
-    <div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_420px]">
+    <div className="flex flex-col lg:grid lg:h-full lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_420px]">
       <div className="flex min-h-0 flex-col">
         {/* Toolbar: one row of filters above the map */}
         <div className="flex flex-wrap items-center gap-2 border-b border-hair bg-panel px-4 py-2.5">
@@ -103,7 +105,7 @@ export function LiveView({ data, initialSelected }: { data: Dataset; initialSele
         </div>
 
         {/* Map with floating panels */}
-        <div className="relative min-h-0 flex-1">
+        <div className="relative h-[52vh] min-h-[320px] lg:h-auto lg:min-h-0 lg:flex-1">
           <MapView
             apps={data.apps}
             byId={data.byId}
@@ -117,6 +119,7 @@ export function LiveView({ data, initialSelected }: { data: Dataset; initialSele
             rings={RINGS}
             showRoute={selectedId === demoId && call.started}
             camera={camera}
+            {...(phone && { fitPadding: { top: 20, bottom: 20, left: 20, right: 20 }, routePadding: { top: 60, bottom: 60, left: 40, right: 40 } })}
           />
           {scope === 'ireland' && !selected ? (
             <button
@@ -135,7 +138,7 @@ export function LiveView({ data, initialSelected }: { data: Dataset; initialSele
               </span>
             </button>
           ) : (
-          <div className="pointer-events-none absolute inset-y-3 left-3 flex">
+          <div className="pointer-events-none absolute inset-y-3 left-3 hidden lg:flex">
             <SidePanel
               apps={data.apps.filter((a) => enabled.has(a.cat))}
               selected={selected}
@@ -159,7 +162,9 @@ export function LiveView({ data, initialSelected }: { data: Dataset; initialSele
         />
       </div>
 
-      <CallPanel call={call} />
+      <div className="h-[78vh] min-h-[520px] lg:h-auto lg:min-h-0">
+        <CallPanel call={call} />
+      </div>
     </div>
   )
 }
