@@ -120,3 +120,11 @@ def test_an_expensive_call_is_over_the_limit():
     import ring
 
     assert ring.worst_cost(0.0945) < ring.MAX_COST < ring.worst_cost(0.50)
+
+
+def test_it_waits_while_the_server_is_still_starting(monkeypatch):
+    import ring
+
+    monkeypatch.setattr(ring.time, "sleep", lambda _: None)
+    replies = iter(["<html>502</html>", '{"ok": true}'])
+    assert ring.wait_for(lambda: json.loads(next(replies)).get("ok"), 5, "never started") is True

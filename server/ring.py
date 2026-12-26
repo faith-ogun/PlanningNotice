@@ -35,8 +35,8 @@ def wait_for(check, seconds: int, problem: str):
         try:
             if found := check():
                 return found
-        except (httpx.HTTPError, KeyError, IndexError):
-            pass
+        except (httpx.HTTPError, KeyError, IndexError, ValueError):
+            pass  # still starting: the tunnel answers with a web page until the server is up
         time.sleep(0.5)
     sys.exit(problem)
 
@@ -59,7 +59,7 @@ def ring(client: Client, url: str) -> None:
     worst = worst_cost(per_minute)
     print(f"\nPrice to {price.country}: ${per_minute:.4f} a minute, plus ${RELAY_PER_MIN:.2f} for ConversationRelay.")
     print(f"The call is cut off at {MAX_MINUTES} minutes, so it costs ${worst:.2f} at most.")
-    print(f"Twilio balance: ${float(client.api.v2010.balance.fetch().balance):.2f}")
+    print(f"Twilio balance: ${float(client.balance.fetch().balance):.2f}")
     if worst > MAX_COST:
         sys.exit(f"That is over the ${MAX_COST:.2f} limit, so it will not ring.")
     if input("\nRing your phone now? Type yes: ").strip().lower() != "yes":
