@@ -19,6 +19,8 @@ from dotenv import load_dotenv
 from twilio.base.exceptions import TwilioRestException
 from twilio.rest import Client
 
+import keys
+
 HERE = pathlib.Path(__file__).resolve().parent
 PORT = 8765
 RELAY_PER_MIN = 0.07  # ConversationRelay, twilio.com/en-us/voice/pricing/us, read 26 Dec 2026
@@ -71,8 +73,9 @@ def ring(client: Client, url: str) -> None:
 
 def main() -> None:
     load_dotenv(HERE / ".env")
+    keys.load()
     if missing := [k for k in NEEDED if not os.environ.get(k)]:
-        sys.exit(f"Fill these in first, in server/.env: {', '.join(missing)}")
+        sys.exit(f"Missing: {', '.join(missing)}. Add them with: python3 server/keys.py")
     running: list[subprocess.Popen] = []
     try:
         running.append(subprocess.Popen(["ngrok", "http", str(PORT), "--log=false"], stdout=subprocess.DEVNULL))

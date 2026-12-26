@@ -14,7 +14,8 @@ You need Python 3.12 or later, [ngrok](https://ngrok.com) signed in, and an upgr
 
 ```bash
 pip install -r server/requirements.txt
-cp server/.env.example server/.env    # then fill it in
+cp server/.env.example server/.env    # fill it in, or set SECRETS_PROJECT
+python3 server/keys.py                # optional: keeps the values in Google Secret Manager
 python3 -m pytest -q server/tests     # no phone, no cost
 python3 server/ring.py                # shows the price, rings after you type yes
 ```
