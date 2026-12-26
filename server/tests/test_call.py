@@ -128,3 +128,20 @@ def test_it_waits_while_the_server_is_still_starting(monkeypatch):
     monkeypatch.setattr(ring.time, "sleep", lambda _: None)
     replies = iter(["<html>502</html>", '{"ok": true}'])
     assert ring.wait_for(lambda: json.loads(next(replies)).get("ok"), 5, "never started") is True
+
+
+def test_its_own_echo_does_not_count_as_the_caller():
+    """What happened on the first real call: it heard itself through the speaker and stopped."""
+    call = Call(APP)
+    lines = call.reply("Yeah. I have the time. What's up?")
+    call.interrupted("There's a wind turbine ")
+    assert call.reply("There's a wind turn.") == lines
+    assert call.unheard == []
+
+
+@pytest.mark.parametrize("caller", ["A wind turbine planned near me?", "Hold on, is that our road?", "There's a wind in the trees outside"])
+def test_a_real_interruption_is_not_mistaken_for_echo(caller):
+    call = Call(APP)
+    call.reply("go on")
+    call.interrupted("There's a wind turbine planned near")
+    assert not call.is_echo(caller)

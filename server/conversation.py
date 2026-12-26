@@ -43,6 +43,8 @@ class Call:
     told: bool = False
     saying: list[str] = field(default_factory=list)  # the sentences now being spoken
     unheard: list[str] = field(default_factory=list)  # facts cut off before the caller heard them
+    cut: list[str] = field(default_factory=list)  # what was still to be said when the line was cut off
+    cut_after: str = ""  # the words that had been spoken by then
     finished: bool = False
 
     def say(self, lines: list[str]) -> list[str]:
@@ -56,12 +58,29 @@ class Call:
     def interrupted(self, heard: str) -> None:
         """Keep every sentence the caller did not hear to the end."""
         heard_words = words(heard)
+        self.cut_after = heard_words
+        self.cut = next((self.saying[i:] for i, s in enumerate(self.saying) if words(s) not in heard_words), [])
         missed = [s for s in self.saying if words(s) not in heard_words]
         facts = set(news(self.app)[:-1])
         self.unheard = [s for s in missed if s in facts] + [s for s in self.unheard if s not in missed]
         self.saying = []
 
+    def is_echo(self, caller: str) -> bool:
+        """On speakerphone the line can hear its own voice and cut itself off (first real call, 26 Dec 2026).
+
+        The last word is ignored because an echo is usually clipped: 'There's a wind turn.' for 'turbine'.
+        A question is never an echo: a caller may well repeat 'A wind turbine?'
+        """
+        spoken = words(caller).split()
+        return bool(self.cut) and "?" not in caller and len(spoken) >= 3 and " ".join(spoken[:-1]) in self.cut_after
+
     def reply(self, caller: str) -> list[str]:
+        if self.is_echo(caller):
+            facts = set(news(self.app))
+            self.unheard = [s for s in self.unheard if s not in self.cut or s not in facts]
+            lines, self.cut = self.cut, []
+            return self.say(lines)
+        self.cut = []
         said = words(caller)
         has = lambda *options: any(re.search(rf"\b{o}\b", said) for o in options)
         if has("goodbye", "bye", "hang up", "stop calling", "not now", "no thanks", "that s all", "nothing else"):
