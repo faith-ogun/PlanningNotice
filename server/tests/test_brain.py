@@ -85,12 +85,12 @@ def test_a_model_without_a_known_price_is_charged_at_the_dearest():
     assert spend.cost("something-new", use) > spend.cost("gemini-4-hydrogen", use)
 
 
-@pytest.mark.parametrize("caller", ["And lorries coming down that narrow road.", "It'll take the value off the house.", "When would they start building?", "Is it right by my house?", "My husband has a bad chest and I'm afraid of the dust from the digging."])
+@pytest.mark.parametrize("caller", ["And lorries coming down that narrow road.", "It'll take the value off the house.", "When would they start building?", "My husband has a bad chest and I'm afraid of the dust from the digging."])
 def test_open_questions_and_worries_go_to_the_model(caller):
     assert Call(APP, told=True).reply(caller) is None
 
 
-@pytest.mark.parametrize("caller, answer", [("Does it cost anything?", "twenty euro"), ("When does it close?", "won't guess"), ("Hold on, is that our road they're digging up?", "L 7 1 3 5"), ("Are you a real person?", "automated line")])
+@pytest.mark.parametrize("caller, answer", [("Does it cost anything?", "twenty euro"), ("When does it close?", "won't guess"), ("Hold on, is that our road they're digging up?", "L 7 1 3 5"), ("Are you a real person?", "automated line"), ("Is that right by my house?", "1.1 kilometres"), ("Okay. Well, it's, like, right by my house.", "1.1 kilometres")])
 def test_the_code_answers_what_must_not_be_wrong(caller, answer):
     assert answer in " ".join(Call(APP, told=True).reply(caller))
 
@@ -114,7 +114,7 @@ def part(**kinds) -> dict:
     return {"candidates": [{"content": {"parts": [kinds]}}]}
 
 
-def ask(monkeypatch, handler) -> tuple[Brain, list[str]]:
+def ask(monkeypatch, handler, caller="") -> tuple[Brain, list[str]]:
     monkeypatch.setattr(brain_module.Token, "get", classmethod(lambda cls: "t"))
     b = Brain(APP)
     b.project = "p"
@@ -122,7 +122,7 @@ def ask(monkeypatch, handler) -> tuple[Brain, list[str]]:
 
     async def go():
         b.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-        lines = [line async for line in b.answer()]
+        lines = [line async for line in b.answer(caller)]
         return lines, b.meter.calls, b.meter.spent  # read straight after the answer, not later
 
     lines, *counted = asyncio.run(go())
@@ -150,12 +150,12 @@ def test_a_stall_is_tried_once_more_and_both_are_charged(monkeypatch):
     assert lines == ["The record doesn't say."] and calls == 2 and spent > 0.001
 
 
-def test_two_stalls_end_in_a_polite_line(monkeypatch):
+def test_a_failed_model_still_ends_in_a_letter(monkeypatch):
     def handler(request):
         raise httpx.ReadTimeout("stalled")
 
-    _, lines = ask(monkeypatch, handler)
-    assert lines == ["Sorry, I lost my train of thought there. Would you say that again?"]
+    _, lines = ask(monkeypatch, handler, "I'm worried about the noise. Put it in a letter.")
+    assert lines[0].startswith("Here it is") and any("night-time noise" in line for line in lines)
 
 
 def test_health_never_reaches_the_letter(monkeypatch):
@@ -179,3 +179,72 @@ def test_health_never_reaches_the_letter(monkeypatch):
 @pytest.mark.parametrize("fine", ["I ask for a limit on noise at night.", "The road is narrow and has no footpath.", "I am worried about the heart of the village."])
 def test_ordinary_worries_stay_in(fine):
     assert not brain_module.HEALTH.search(fine)
+
+
+class Clock:
+    """Short waits for the tests, in the same order as the real ones."""
+
+    SECOND_TRY_AFTER, HOLD_AFTER, GIVE_UP_AFTER = 0.05, 0.20, 0.40
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    for name in ("SECOND_TRY_AFTER", "HOLD_AFTER", "GIVE_UP_AFTER"):
+        monkeypatch.setattr(brain_module, name, getattr(Clock, name))
+
+
+def slow_model(monkeypatch, *delays):
+    """Each try starts to answer after its own delay; None never answers."""
+    tries = []
+
+    async def stream(self):
+        delay, name = delays[min(len(tries), len(delays) - 1)], ["first", "second"][min(len(tries), 1)]
+        tries.append(delay)
+        await asyncio.sleep(3600 if delay is None else delay)
+        yield "text", f"This is the {name} try. "
+
+    monkeypatch.setattr(Brain, "stream", stream)
+    return tries
+
+
+def timed(b, caller):
+    async def go():
+        start, out = asyncio.get_running_loop().time(), []
+        async for line in b.answer(caller):
+            out.append((asyncio.get_running_loop().time() - start, line))
+        return out
+
+    return asyncio.run(go())
+
+
+def test_a_hanging_model_never_means_silence(monkeypatch, quick):
+    slow_model(monkeypatch, None)
+    out = timed(Brain(APP), "Will it frighten the cattle?")
+    assert out[0][1] in brain_module.HOLDING and out[0][0] < 0.30  # something is said almost at once
+    assert out[1][0] < 0.55 and "animals" in out[1][1]  # and then a real answer from the code
+    assert not any("lost my train" in line for _, line in out)
+
+
+def test_the_second_try_wins_when_the_first_hangs(monkeypatch, quick):
+    tries = slow_model(monkeypatch, None, 0.02)
+    out = [line for _, line in timed(Brain(APP), "Who decides?")]
+    assert out == ["This is the second try."] and len(tries) == 2
+
+
+def test_a_quick_model_is_asked_once(monkeypatch, quick):
+    tries = slow_model(monkeypatch, 0.01)
+    assert [line for _, line in timed(Brain(APP), "Who decides?")] == ["This is the first try."] and len(tries) == 1
+
+
+def test_the_third_real_call_with_the_model_hanging_throughout(monkeypatch, quick):
+    """26 Dec 2026: this caller waited seven seconds, twice, and never got her letter."""
+    slow_model(monkeypatch, None)
+    b = Brain(APP)
+    b.heard("user", "So there's gonna be noise at night. What do I do about that?")
+    first = " ".join(line for _, line in timed(b, "So there's gonna be noise at night. What do I do about that?"))
+    assert "noted the noise" in first and "put that in a letter" in first
+    said = "Yeah. I'd like that. And, also, my husband has a bad chest, and I'm afraid of the dust."
+    b.heard("user", said)
+    lines = [line for _, line in timed(b, said)]
+    assert "form doesn't allow health details" in " ".join(lines)
+    assert "night-time noise" in b.letter and "dust" in b.letter and "chest" not in b.letter

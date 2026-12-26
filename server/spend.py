@@ -24,7 +24,7 @@ def cost(model: str, usage: dict) -> float:
 
 class Meter:
     def __init__(self) -> None:
-        self.call_cap = float(os.environ.get("MAX_EUR_PER_CALL", "0.05"))
+        self.call_cap = float(os.environ.get("MAX_EUR_PER_CALL", "0.10"))
         self.day_cap = float(os.environ.get("MAX_EUR_PER_DAY", "1.00"))
         self.spent = 0.0
         self.calls = 0

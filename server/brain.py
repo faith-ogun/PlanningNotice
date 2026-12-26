@@ -6,6 +6,7 @@ or a reassurance nobody can stand over, is replaced.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import os
@@ -16,10 +17,15 @@ from collections.abc import AsyncIterator
 
 import httpx
 
+from backup import Backup
 from register import Application, unsupported_numbers
 from spend import Meter
 
 MODEL = os.environ.get("MODEL", "gemini-4-hydrogen")
+SECOND_TRY_AFTER = 1.0  # seconds
+HOLD_AFTER = 1.2
+GIVE_UP_AFTER = 3.0
+HOLDING = ["Let me see now.", "One second now.", "Bear with me now."]
 UNSURE = "The council's record doesn't say, so I won't guess."
 
 # Found in testing on 26 Dec 2026: asked how near the turbine was, a model said "you can barely hear a peep out of it".
@@ -57,7 +63,7 @@ The letter:
 - When they tell you a worry or something they want, and it's clear they'd like it in a letter, call write_letter. If you're not sure, ask if they'd like you to put that to the council.
 - The letter is in the first person, in their words, polite, under 90 words. Ask the council for something they can do, such as a limit on night noise or a traffic plan. Put in every worry they gave you, including the value of their home, but never a figure they didn't give you.
 - Write a worry as a worry, not as a certainty: "I am worried about the value of my home", never "it will take the value off my home".
-- Never say they object to it, or support it, unless they said so themselves.
+- Never say they object to it, or support it, unless they said so themselves. Never add a reason or a request they didn't give, except a practical step for a worry they raised.
 - Start straight away with what they want to say. Leave out the council's name, the reference and the distance.
 - Never put anyone's health in the letter, not even in passing. The council's form doesn't allow it. Ask for the thing that would help instead, such as controlling dust.
 - If they ask for a change, call write_letter again with the whole new letter.
@@ -120,7 +126,10 @@ class Brain:
         self.history: list[dict] = []
         self.letter = ""
         self.explained_health = False
-        self.http = httpx.AsyncClient(timeout=httpx.Timeout(3.5, connect=3))
+        self.backup = Backup()
+        self.held = -1
+        self.backed_up = 0
+        self.http = httpx.AsyncClient(timeout=httpx.Timeout(6, connect=3))
         self.project = os.environ.get("AI_PROJECT") or os.environ.get("SECRETS_PROJECT", "")
 
     @property
@@ -140,6 +149,18 @@ class Brain:
             self.history[-1]["parts"][0]["text"] += " " + text
         else:
             self.history.append({"role": who, "parts": [{"text": text}]})
+
+    def cut_off(self, heard: str) -> None:
+        """Keep only what the caller really heard of the last thing said."""
+        if self.history and self.history[-1]["role"] == "model":
+            self.history[-1]["parts"][0]["text"] = heard.strip() + " (cut off here)"
+        else:
+            self.heard("model", heard.strip() + " (cut off here)")
+
+    def unsaid(self) -> None:
+        """The last reply was never spoken, so it never happened."""
+        if self.history and self.history[-1]["role"] == "model":
+            self.history.pop()
 
     async def stream(self) -> AsyncIterator[tuple[str, str]]:
         """Yield ('text', piece) as it arrives, or ('letter', whole letter)."""
@@ -167,24 +188,89 @@ class Brain:
             # Cut off or failed before Google sent its count: charge a full-length guess, never nothing.
             self.meter.add(MODEL, usage or {"promptTokenCount": len(json.dumps(body)) // 3, "candidatesTokenCount": 300})
 
-    async def answer(self) -> AsyncIterator[str]:
-        """The reply, one checked sentence at a time. If the model stalls before a word is out, it is asked once more."""
-        for attempt in (1, 2):
-            spoken = False
+    async def raced(self) -> AsyncIterator[tuple[str, str]]:
+        """Pieces from the model. If the first try is slow to start, a second runs beside it and the quicker one wins."""
+        queues: list[asyncio.Queue] = []
+        tasks: list[asyncio.Task] = []
+        failed: set[int] = set()
+
+        async def pump(n: int, queue: asyncio.Queue) -> None:
+            begun = False
             try:
-                async with contextlib.aclosing(self.sentences()) as lines:
-                    async for line in lines:
-                        spoken = True
-                        yield line
-                return
-            except httpx.HTTPError:
-                if spoken or attempt == 2 or not self.meter.allowed():
-                    yield "Sorry, I lost my train of thought there. Would you say that again?"
-                    return
+                async with contextlib.aclosing(self.stream()) as pieces:
+                    async for piece in pieces:
+                        begun = True
+                        await queue.put(piece)
+                await queue.put(None)
+            except httpx.HTTPError as error:
+                if begun:
+                    await queue.put(error)
+                else:
+                    failed.add(n)
+
+        def start() -> None:
+            queues.append(asyncio.Queue())
+            tasks.append(asyncio.create_task(pump(len(tasks), queues[-1])))
+
+        try:
+            start()
+            began, winner = time.monotonic(), None
+            while winner is None:
+                winner = next((queue for queue in queues if not queue.empty()), None)
+                if winner is None:
+                    if len(queues) == 1 and (failed or time.monotonic() - began > SECOND_TRY_AFTER) and self.meter.allowed():
+                        start()
+                    elif len(failed) == len(queues):
+                        raise httpx.ReadTimeout("the model did not answer")
+                    await asyncio.sleep(0.02)
+            for queue, task in zip(queues, tasks):
+                if queue is not winner:
+                    task.cancel()
+            while (piece := await winner.get()) is not None:
+                if isinstance(piece, Exception):
+                    raise piece
+                yield piece
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def answer(self, caller: str = "") -> AsyncIterator[str]:
+        """The reply, one checked sentence at a time. The caller is never left in silence.
+
+        Nothing yet after HOLD_AFTER seconds: a short holding line. Nothing after GIVE_UP_AFTER: the code answers.
+        """
+        self.backup.listen(caller)
+        lines = self.sentences()
+        following = asyncio.ensure_future(anext(lines, None))
+        spoken = False
+        try:
+            done, _ = await asyncio.wait({following}, timeout=HOLD_AFTER)
+            if not done:
+                self.held += 1
+                yield HOLDING[self.held % len(HOLDING)]
+                done, _ = await asyncio.wait({following}, timeout=GIVE_UP_AFTER - HOLD_AFTER)
+            while done and (line := following.result()) is not None:
+                spoken = True
+                yield line
+                following = asyncio.ensure_future(anext(lines, None))
+                done, _ = await asyncio.wait({following}, timeout=GIVE_UP_AFTER)
+        except httpx.HTTPError:
+            pass
+        finally:
+            if not following.done():
+                following.cancel()
+            await asyncio.gather(following, return_exceptions=True)
+            await lines.aclose()
+        if not spoken:
+            self.backed_up += 1
+            kind, said = self.backup.reply(caller, bool(self.letter))
+            for line in self.read_back(said[0]) if kind == "letter" else said:
+                yield line
 
     async def sentences(self) -> AsyncIterator[str]:
         waiting, unsure, letter = "", False, False
-        async with contextlib.aclosing(self.stream()) as pieces:
+        async with contextlib.aclosing(self.raced()) as pieces:
             async for kind, piece in pieces:  # read to the end, so Google's token count is always seen
                 if kind == "letter" and not letter:
                     letter = True

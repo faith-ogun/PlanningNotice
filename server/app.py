@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import pathlib
+import re
 import time
 from xml.sax.saxutils import quoteattr
 
@@ -56,9 +57,11 @@ async def voice(request: Request) -> Response:
         # On the first real call the line heard its own voice through the speaker and stopped itself.
         "echoPromptFiltering": "true",
         "ignoreBackchannel": "true",  # "yeah" and "mm" do not cut it off
+        "hints": "work away, go on, go ahead, heather, wind turbine, footpath, lorries, planning, observation, L7135, L7086",
         "interruptSensitivity": os.environ.get("INTERRUPT_SENSITIVITY", "medium"),
         "dtmfDetection": "true",
         "turnDetection": "true",  # wait while the caller pauses to think
+        "turnMinSilence": "600",  # the default, 300, cut a caller off at "I'm afraid of the" (26 Dec 2026)
         "events": "speaker-events tokens-played",
     }
     relay = " ".join(f"{k}={quoteattr(v)}" for k, v in attributes.items())
@@ -96,6 +99,7 @@ async def relay(ws: WebSocket) -> None:
     brain.heard("user", "(answers the phone)")
     brain.heard("model", greeting(CODE_WORD))
     speaking: asyncio.Task | None = None
+    last_said = unfinished = ""
 
     async def send(message: dict) -> None:
         log("out", message)
@@ -113,16 +117,15 @@ async def relay(ws: WebSocket) -> None:
                 await send({"type": "end"})
             return
         call.saying = []
-        async for line in brain.answer():
+        async for line in brain.answer(caller):
             call.saying.append(line)
             await send({"type": "text", "token": line + " ", "last": False})
-        if call.unheard and not brain.letter:
-            for line in call.catch_up():
-                call.saying.append(line)
-                await send({"type": "text", "token": line + " ", "last": False})
+        leaving = any(re.search(r"\bgoodbye\b", line, re.I) for line in call.saying)
         await send({"type": "text", "token": "", "last": True})
+        if leaving:  # once it has said goodbye it says nothing more
+            await send({"type": "end"})
         brain.heard("model", " ".join(call.saying))
-        log("ai", {"type": "spend", "eur": round(brain.meter.spent, 6), "calls": brain.meter.calls})
+        log("ai", {"type": "spend", "eur": round(brain.meter.spent, 6), "calls": brain.meter.calls, "held": brain.held + 1, "backed_up": brain.backed_up})
 
     warming = asyncio.create_task(brain.warm_up()) if brain.ready else None
     try:
@@ -134,13 +137,19 @@ async def relay(ws: WebSocket) -> None:
                 if speaking and not speaking.done():
                     speaking.cancel()
                 heard = message.get("utteranceUntilInterrupt", "")
-                brain.heard("model", f"(cut off after: {heard.strip()})")
+                if heard.strip():
+                    brain.cut_off(heard)
+                else:  # they hadn't finished: nothing was said yet, so the two halves are one turn
+                    unfinished = last_said
+                    brain.unsaid()
                 call.interrupted(heard)
             elif (kind == "prompt" and message.get("last", True)) or kind == "dtmf":
                 caller = "say that again" if kind == "dtmf" else message.get("voicePrompt", "")
                 if speaking and not speaking.done():
                     speaking.cancel()
                 brain.heard("user", caller)
+                last_said, unfinished = f"{unfinished} {caller}".strip(), ""
+                caller = last_said
                 speaking = asyncio.create_task(speak(caller))
     except WebSocketDisconnect:
         log("in", {"type": "closed"})

@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from backup import NO, YES, worries_in
 from register import Application, spoken_digits, unsupported_numbers
 
 
@@ -45,6 +46,8 @@ class Call:
     unheard: list[str] = field(default_factory=list)  # facts cut off before the caller heard them
     cut: list[str] = field(default_factory=list)  # what was still to be said when the line was cut off
     cut_after: str = ""  # the words that had been spoken by then
+    asked_to_go: bool = False
+    offered_rest: bool = False
     finished: bool = False
 
     def say(self, lines: list[str]) -> list[str]:
@@ -58,6 +61,10 @@ class Call:
     def interrupted(self, heard: str) -> None:
         """Keep every sentence the caller did not hear to the end."""
         heard_words = words(heard)
+        if not heard_words and self.told and self.saying == news(self.app):
+            # "Yep." and then "Work away": the caller hadn't finished, and none of the news was spoken.
+            self.told, self.saying, self.unheard = False, [], []
+            return
         self.cut_after = heard_words
         self.cut = next((self.saying[i:] for i, s in enumerate(self.saying) if words(s) not in heard_words), [])
         missed = [s for s in self.saying if words(s) not in heard_words]
@@ -84,11 +91,28 @@ class Call:
         self.cut = []
         said = words(caller)
         has = lambda *options: any(re.search(rf"\b{o}\b", said) for o in options)
+        if has("go away", "leave me alone", "not interested", "stop (calling|ringing)", "don t (call|ring)( me)?( again)?"):
+            # 'Work away' and 'go ahead' can be misheard as 'go away' (26 Dec 2026), so it checks once before it goes.
+            if has("go away") and not self.told and not self.asked_to_go:
+                self.asked_to_go = True
+                return self.say(["Will I leave you be, or will I go on?"])
+            self.finished = True
+            return self.say(["No bother at all, I'll leave you be. Goodbye."])
+        if self.asked_to_go:
+            self.asked_to_go = False
+            if has("leave", "no", "busy", "later") and not has("go on", "go ahead", "work away", "carry on", "tell me", "don t go"):
+                self.finished = True
+                return self.say(["No bother at all, I'll leave you be. Goodbye."])
         if has("goodbye", "bye", "hang up", "stop calling", "not now", "no thanks", "that s all", "nothing else"):
             self.finished = True
             return self.say(["No bother at all. Mind yourself. Goodbye."])
         if re.search(r"(\d[ -]?){12,}", caller) or has("card number", "credit card", "visa", "mastercard"):
             return self.say(["Keep your card safe, you won't need it with me. Any fee is paid to the council, on their own page."])
+        if self.offered_rest:
+            self.offered_rest = False
+            if YES.search(said) and not NO.search(said) and not worries_in(caller):
+                rest, self.unheard = self.unheard, []
+                return self.say([*rest, "Is there anything you'd like to ask me?"])
         if not self.told:
             self.told = True
             return self.say(news(self.app))
@@ -101,6 +125,9 @@ class Call:
     def known_answer(self, said: str, question: bool) -> list[str]:
         """Questions the code answers by itself: instant, and never left to the AI model."""
         app, asks = self.app, lambda pattern: re.search(pattern, said)
+        near = r"\bhow (near|close|far)\b|\b(near|beside|close to|by|next to|right by) (me|us|my|our)\b"
+        if app.distance_km is not None and asks(near) and not worries_in(said):
+            return [f"It's about {app.distance_km:.1f} kilometres from your home, in a straight line."]
         if question and asks(r"\b(dig|digging|cable|cables|trench|entrance)\b"):
             lines = []
             if app.cable_m and app.cable_road:
@@ -120,5 +147,5 @@ class Call:
     def catch_up(self) -> list[str]:
         if not self.unheard:
             return ["What else would you like to know?"]
-        missed, self.unheard = self.unheard, []
-        return ["And here's the bit I hadn't got to yet.", *missed]
+        self.offered_rest = True
+        return ["There's a bit more to tell you about it. Will I go on?"]

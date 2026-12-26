@@ -44,7 +44,9 @@ def test_what_was_cut_off_is_remembered_and_told_later():
     call.interrupted("There's a wind turbine planned near you. It would be 169 metres to the tip of the")
     assert len(call.unheard) == 3
     lines = " ".join(call.reply("sorry, what does it cost?"))
-    assert "twenty euro" in lines and "169 metres" in lines and "entrance" in lines
+    assert "twenty euro" in lines and lines.endswith("Will I go on?")  # one thing at a time
+    rest = " ".join(call.reply("Do, yeah."))
+    assert "169 metres" in rest and "entrance" in rest
     assert call.unheard == []
 
 
@@ -114,7 +116,9 @@ def test_a_whole_call(client, tmp_path):
         ws.send_text(json.dumps({"type": "interrupt", "utteranceUntilInterrupt": "There's a wind turbine planned near you.", "durationUntilInterruptMs": 900}))
         ws.send_text(json.dumps({"type": "prompt", "voicePrompt": "Is that our road they're digging up?", "last": True}))
         reply = answer(ws)
-        assert "L 7 1 3 5" in reply and "169 metres" in reply
+        assert "L 7 1 3 5" in reply and "Will I go on?" in reply
+        ws.send_text(json.dumps({"type": "prompt", "voicePrompt": "Go on so.", "last": True}))
+        assert "169 metres" in answer(ws)
         ws.send_text(json.dumps({"type": "prompt", "voicePrompt": "That's all, goodbye.", "last": True}))
         assert "Goodbye" in answer(ws)
         assert json.loads(ws.receive_text())["type"] == "end"
@@ -151,3 +155,58 @@ def test_a_real_interruption_is_not_mistaken_for_echo(caller):
     call.reply("go on")
     call.interrupted("There's a wind turbine planned near")
     assert not call.is_echo(caller)
+
+
+def test_yep_then_work_away_still_gets_the_whole_news():
+    call = Call(APP)
+    call.reply("Yep.")
+    call.interrupted("")  # the caller carried on before a word was spoken
+    assert call.reply("Work away.") == news(APP)
+
+
+def test_go_away_is_checked_once_because_work_away_sounds_like_it():
+    """Second real call, 26 Dec 2026: 'Go away' was heard, it said goodbye, and then it kept talking."""
+    call = Call(APP)
+    call.reply("Yep.")
+    call.interrupted("")
+    assert "will I go on" in call.reply("Go away.")[0] and not call.finished
+    assert call.reply("No, no, go on.") == news(APP) and not call.finished
+
+
+@pytest.mark.parametrize("caller, leaves", [("Leave me be, please.", True), ("No.", True), ("Go on so.", False), ("Yes, tell me.", False), ("Go away.", True)])
+def test_the_second_answer_is_final(caller, leaves):
+    call = Call(APP)
+    call.reply("Go away.")
+    call.reply(caller)
+    assert call.finished is leaves
+
+
+@pytest.mark.parametrize("caller", ["Go away.", "I'm not interested.", "Leave me alone.", "Don't ring me again.", "Stop calling me."])
+def test_it_leaves_when_told_to(caller):
+    call = Call(APP, told=True)
+    assert call.reply(caller) == ["No bother at all, I'll leave you be. Goodbye."] and call.finished
+
+
+def test_two_halves_of_a_sentence_are_one_turn(client, monkeypatch):
+    """'The noise So' and then 'there's gonna be noise at night' were answered as two questions."""
+    heard = []
+    original = Call.reply
+
+    def reply(self, caller):
+        heard.append(caller)
+        return original(self, caller)
+
+    monkeypatch.setattr(Call, "reply", reply)
+    with client.websocket_connect("/relay", headers=sign("wss://calls.test/relay", {})) as ws:
+        ws.send_text(json.dumps({"type": "prompt", "voicePrompt": "Yep.", "last": True}))
+        while not json.loads(ws.receive_text())["last"]:
+            pass
+        ws.send_text(json.dumps({"type": "interrupt", "utteranceUntilInterrupt": "", "durationUntilInterruptMs": 0}))
+        ws.send_text(json.dumps({"type": "prompt", "voicePrompt": "Work away.", "last": True}))
+        assert "wind turbine" in json.loads(ws.receive_text())["token"]
+    assert heard == ["Yep.", "Yep. Work away."]
+
+
+def test_it_waits_longer_before_deciding_the_caller_is_done(client):
+    reply = client.post("/voice", data={"CallSid": "CA1"}, headers=sign(f"{URL}/voice", {"CallSid": "CA1"}))
+    assert 'turnMinSilence="600"' in reply.text and "work away" in reply.text

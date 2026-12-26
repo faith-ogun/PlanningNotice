@@ -9,7 +9,9 @@ Fixed code answers what must never be wrong: the fee, the closing date, card det
 - **Health details** are kept out of the letter, because the council's form does not allow them and says the letter would be invalid.
 - **Nobody is made to object.** The letter only objects if the caller said so.
 
-On the phone, it keeps track of which facts the caller heard before they cut in, waits when they pause to think, and ignores its own echo on speaker. Every AI call is counted in euro, with a cap for each phone call and for the day.
+The caller is never left in silence. If the model is slow, a second request runs beside the first, a short holding line plays after 1.2 seconds, and after 3 seconds the code answers by itself (`backup.py`), letter included.
+
+On the phone, it keeps track of which facts the caller heard before they cut in, joins the two halves of a sentence they were still finishing, and ignores its own echo on speaker. Every AI call is counted in euro, with a cap for each phone call and for the day.
 
 ## Run it
 

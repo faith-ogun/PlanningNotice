@@ -41,7 +41,7 @@ async def main() -> None:
         who = "code" if lines is not None else "AI"
         if lines is None:
             lines = []
-            async for line in brain.answer():
+            async for line in brain.answer(said):
                 first = first or time.perf_counter() - start
                 lines.append(line)
         brain.heard("model", " ".join(lines))
