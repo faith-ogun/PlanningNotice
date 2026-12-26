@@ -1,0 +1,105 @@
+"""The first test call: no AI model, only lines built from the council's record.
+
+It exists to test what a phone call lives or dies on: being cut off, being waited for, and
+knowing which facts the caller actually heard.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from register import Application, spoken_digits, unsupported_numbers
+
+
+def words(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def greeting(code_word: str) -> str:
+    return (
+        "Hello, it's Planning Notice, the automated planning line you signed up for. "
+        f"Your code word is {code_word}. Have you a minute?"
+    )
+
+
+def news(app: Application) -> list[str]:
+    """What the line has to tell, one fact to a sentence."""
+    lines = ["There's a wind turbine planned near you." if app.is_turbine else "There's a planning application near you."]
+    if app.tip_height_m:
+        lines.append(f"It would be {round(app.tip_height_m)} metres to the tip of the blade.")
+    if app.cable_m and app.cable_road:
+        lines.append(f"They'd also lay about {app.cable_m} metres of cable under the {spoken_digits(app.cable_road)}.")
+    if app.entrance_road:
+        lines.append(f"And there'd be a new entrance off the {spoken_digits(app.entrance_road)}.")
+    lines.append("You can write to the council about it. Is there anything you'd like to ask me?")
+    return lines
+
+
+@dataclass
+class Call:
+    app: Application
+    code_word: str = "heather"
+    told: bool = False
+    saying: list[str] = field(default_factory=list)  # the sentences now being spoken
+    unheard: list[str] = field(default_factory=list)  # facts cut off before the caller heard them
+    finished: bool = False
+
+    def say(self, lines: list[str]) -> list[str]:
+        for line in lines:
+            wrong = unsupported_numbers(line, self.app)
+            if wrong:
+                raise ValueError(f"not in the council's record: {wrong} in {line!r}")
+        self.saying = lines
+        return lines
+
+    def interrupted(self, heard: str) -> None:
+        """Keep every sentence the caller did not hear to the end."""
+        heard_words = words(heard)
+        missed = [s for s in self.saying if words(s) not in heard_words]
+        facts = set(news(self.app)[:-1])
+        self.unheard = [s for s in missed if s in facts] + [s for s in self.unheard if s not in missed]
+        self.saying = []
+
+    def reply(self, caller: str) -> list[str]:
+        said = words(caller)
+        has = lambda *options: any(re.search(rf"\b{o}\b", said) for o in options)
+        if has("goodbye", "bye", "hang up", "stop calling", "not now", "no thanks", "that s all", "nothing else"):
+            self.finished = True
+            return self.say(["No bother at all. Mind yourself. Goodbye."])
+        if re.search(r"(\d[ -]?){12,}", caller) or has("card number", "credit card", "visa", "mastercard"):
+            return self.say(["Keep your card safe, you won't need it with me. Any fee is paid to the council, on their own page."])
+        if not self.told:
+            self.told = True
+            return self.say(news(self.app))
+        if has("again", "repeat", "pardon", "say that"):
+            self.unheard = []
+            return self.say(news(self.app))
+        return self.say(self.answer(has) + self.catch_up())
+
+    def answer(self, has) -> list[str]:
+        app = self.app
+        if has("road", "dig", "digging", "cable", "entrance"):
+            lines = []
+            if app.cable_m and app.cable_road:
+                lines.append(f"About {app.cable_m} metres of cable would go under the {spoken_digits(app.cable_road)}.")
+            if app.entrance_road:
+                lines.append(f"And there'd be a new entrance off the {spoken_digits(app.entrance_road)}.")
+            self.unheard = [s for s in self.unheard if "cable" not in s and "entrance" not in s]
+            return lines or ["The council's record doesn't mention your road."]
+        if has("high", "tall", "height", "big", "size") and app.tip_height_m:
+            self.unheard = [s for s in self.unheard if "tip of the blade" not in s]
+            return [f"It would be {round(app.tip_height_m)} metres to the tip of the blade."]
+        if has("when", "date", "deadline", "close", "closes", "how long"):
+            return ["There's no closing date on the council's record yet, so I won't guess one."]
+        if has("cost", "pay", "fee", "money", "euro", "free"):
+            return ["Not with me. The council charges twenty euro to take a letter in, and that's paid on their own page."]
+        if has("who", "real", "robot", "scam", "computer", "council"):
+            return ["I'm Planning Notice, an automated line. I'm not the council. I read you what's on their record."]
+        return ["I don't have an answer to that on this first test line."]
+
+    def catch_up(self) -> list[str]:
+        if not self.unheard:
+            return ["What else would you like to know?"]
+        missed, self.unheard = self.unheard, []
+        return ["You cut in before I got to this.", *missed]

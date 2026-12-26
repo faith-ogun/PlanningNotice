@@ -1,0 +1,122 @@
+import json
+import pathlib
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+from twilio.request_validator import RequestValidator
+
+import app as server
+import register
+from conversation import Call, news
+from register import parse, unsupported_numbers
+
+RECORD = json.loads((pathlib.Path(__file__).parent / "roscommon_2660613.json").read_text())["features"][0]["attributes"]
+APP = parse(RECORD)
+TOKEN, URL = "test-token", "https://calls.test"
+
+
+def test_facts_come_from_the_record():
+    assert (APP.tip_height_m, APP.cable_m, APP.cable_road, APP.entrance_road) == (168.9, 985, "L7135", "L7086")
+    assert APP.is_turbine
+
+
+def test_every_line_passes_the_number_check():
+    for line in news(APP):
+        assert unsupported_numbers(line, APP) == []
+
+
+@pytest.mark.parametrize("line", ["It would be 196 metres tall.", "Cable under the L 7 1 5 3.", "It closes in 12 days.", "It would run for 40 years.", "It is 5 kilometres away.", "It would cost you 35 euro."])
+def test_wrong_numbers_are_caught(line):
+    assert unsupported_numbers(line, APP)
+    with pytest.raises(ValueError):
+        Call(APP).say([line])
+
+
+@pytest.mark.parametrize("line", ["It would run for 35 years.", "The site is 12 hectares.", "Reference 2 6 6 0 6 1 3.", "A 4.5 megawatts turbine."])
+def test_true_numbers_are_allowed(line):
+    assert unsupported_numbers(line, APP) == []
+
+
+def test_what_was_cut_off_is_remembered_and_told_later():
+    call = Call(APP)
+    call.reply("yes go on")
+    call.interrupted("There's a wind turbine planned near you. It would be 169 metres to the tip of the")
+    assert len(call.unheard) == 3
+    lines = " ".join(call.reply("sorry, what does it cost?"))
+    assert "twenty euro" in lines and "169 metres" in lines and "entrance" in lines
+    assert call.unheard == []
+
+
+def test_a_question_about_the_road_is_not_answered_twice():
+    call = Call(APP)
+    call.reply("work away")
+    call.interrupted("There's a wind turbine planned near you. It would be 169 metres to the tip of the blade. They'd also")
+    lines = call.reply("hold on, is that our road they're digging up?")
+    assert sum("cable" in s for s in lines) == 1 and sum("entrance" in s for s in lines) == 1
+
+
+def test_no_date_is_ever_guessed():
+    call = Call(APP, told=True)
+    assert "won't guess" in " ".join(call.reply("when does it close?"))
+
+
+def test_a_card_is_turned_down_kindly():
+    assert "Keep your card safe" in Call(APP, told=True).reply("my card number is 4242 4242 4242 4242")[0]
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path):
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", TOKEN)
+    monkeypatch.setenv("PUBLIC_URL", URL)
+    monkeypatch.setenv("VOICE", "british")
+    monkeypatch.setattr(server, "LOGS", tmp_path)
+    monkeypatch.setattr(register, "fetch", lambda council, number: APP)
+    return TestClient(server.app)
+
+
+def sign(url, params):
+    return {"X-Twilio-Signature": RequestValidator(TOKEN).compute_signature(url, params)}
+
+
+def test_only_twilio_can_start_a_call(client):
+    assert client.post("/voice", data={"CallSid": "CA1"}).status_code == 403
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/relay"):
+            pass
+
+
+def test_the_call_waits_for_pauses(client):
+    reply = client.post("/voice", data={"CallSid": "CA1"}, headers=sign(f"{URL}/voice", {"CallSid": "CA1"}))
+    assert reply.status_code == 200
+    assert 'turnDetection="true"' in reply.text and 'url="wss://calls.test/relay"' in reply.text and "heather" in reply.text
+
+
+def test_a_whole_call(client, tmp_path):
+    def answer(ws):
+        said = []
+        while True:
+            m = json.loads(ws.receive_text())
+            said.append(m["token"])
+            if m["last"]:
+                return " ".join(said)
+
+    with client.websocket_connect("/relay", headers=sign("wss://calls.test/relay", {})) as ws:
+        ws.send_text(json.dumps({"type": "setup", "callSid": "CA1", "from": "+15550001111", "to": "+15550002222"}))
+        ws.send_text(json.dumps({"type": "prompt", "voicePrompt": "Oh, heather. Work away.", "last": True}))
+        assert "169 metres" in answer(ws)
+        ws.send_text(json.dumps({"type": "interrupt", "utteranceUntilInterrupt": "There's a wind turbine planned near you.", "durationUntilInterruptMs": 900}))
+        ws.send_text(json.dumps({"type": "prompt", "voicePrompt": "Is that our road they're digging up?", "last": True}))
+        reply = answer(ws)
+        assert "L 7 1 3 5" in reply and "169 metres" in reply
+        ws.send_text(json.dumps({"type": "prompt", "voicePrompt": "That's all, goodbye.", "last": True}))
+        assert "Goodbye" in answer(ws)
+        assert json.loads(ws.receive_text())["type"] == "end"
+    log = next(tmp_path.glob("call-*.jsonl")).read_text()
+    assert "interrupt" in log and "+1555" not in log
+
+
+def test_an_expensive_call_is_over_the_limit():
+    import ring
+
+    assert ring.worst_cost(0.0945) < ring.MAX_COST < ring.worst_cost(0.50)
