@@ -69,9 +69,10 @@ def test_a_card_is_turned_down_kindly():
 def client(monkeypatch, tmp_path):
     monkeypatch.setenv("TWILIO_AUTH_TOKEN", TOKEN)
     monkeypatch.setenv("PUBLIC_URL", URL)
-    monkeypatch.setenv("VOICE", "british")
+    monkeypatch.setenv("AI_PROJECT", "")
+    monkeypatch.setenv("SECRETS_PROJECT", "")
     monkeypatch.setattr(server, "LOGS", tmp_path)
-    monkeypatch.setattr(register, "fetch", lambda council, number: APP)
+    monkeypatch.setattr(register, "fetch", lambda council, number, home=None: APP)
     return TestClient(server.app)
 
 
@@ -90,6 +91,11 @@ def test_the_call_waits_for_pauses(client):
     reply = client.post("/voice", data={"CallSid": "CA1"}, headers=sign(f"{URL}/voice", {"CallSid": "CA1"}))
     assert reply.status_code == 200
     assert 'turnDetection="true"' in reply.text and 'url="wss://calls.test/relay"' in reply.text and "heather" in reply.text
+
+
+def test_noise_and_echo_do_not_cut_it_off(client):
+    reply = client.post("/voice", data={"CallSid": "CA1"}, headers=sign(f"{URL}/voice", {"CallSid": "CA1"}))
+    assert 'echoPromptFiltering="true"' in reply.text and 'interruptSensitivity="medium"' in reply.text
 
 
 def test_a_whole_call(client, tmp_path):

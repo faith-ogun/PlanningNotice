@@ -74,7 +74,8 @@ class Call:
         spoken = words(caller).split()
         return bool(self.cut) and "?" not in caller and len(spoken) >= 3 and " ".join(spoken[:-1]) in self.cut_after
 
-    def reply(self, caller: str) -> list[str]:
+    def reply(self, caller: str) -> list[str] | None:
+        """What the code says by itself, or None when the question is for the AI model."""
         if self.is_echo(caller):
             facts = set(news(self.app))
             self.unheard = [s for s in self.unheard if s not in self.cut or s not in facts]
@@ -91,34 +92,33 @@ class Call:
         if not self.told:
             self.told = True
             return self.say(news(self.app))
-        if has("again", "repeat", "pardon", "say that"):
+        if has("say that again", "repeat that", "repeat it", "pardon", "tell me again"):
             self.unheard = []
             return self.say(news(self.app))
-        return self.say(self.answer(has) + self.catch_up())
+        answer = self.known_answer(said, question="?" in caller)
+        return self.say(answer + self.catch_up()) if answer else None
 
-    def answer(self, has) -> list[str]:
-        app = self.app
-        if has("road", "dig", "digging", "cable", "entrance"):
+    def known_answer(self, said: str, question: bool) -> list[str]:
+        """Questions the code answers by itself: instant, and never left to the AI model."""
+        app, asks = self.app, lambda pattern: re.search(pattern, said)
+        if question and asks(r"\b(dig|digging|cable|cables|trench|entrance)\b"):
             lines = []
             if app.cable_m and app.cable_road:
                 lines.append(f"About {app.cable_m} metres of cable would go under the {spoken_digits(app.cable_road)}.")
             if app.entrance_road:
                 lines.append(f"And there'd be a new entrance off the {spoken_digits(app.entrance_road)}.")
             self.unheard = [s for s in self.unheard if "cable" not in s and "entrance" not in s]
-            return lines or ["The council's record doesn't mention your road."]
-        if has("high", "tall", "height", "big", "size") and app.tip_height_m:
-            self.unheard = [s for s in self.unheard if "tip of the blade" not in s]
-            return [f"It would be {round(app.tip_height_m)} metres to the tip of the blade."]
-        if has("when", "date", "deadline", "close", "closes", "how long"):
+            return lines
+        if asks(r"\b(deadline|closing date|closes?)\b|\bhow long (have|do) i\b|\bwhen (do|does|is|must|should) .*\b(letter|write|in by)\b"):
             return ["There's no closing date on the council's record yet, so I won't guess one."]
-        if has("cost", "pay", "fee", "money", "euro", "free"):
+        if asks(r"\b(cost|costs|charge|fee)\b|\bhow much\b.*\b(it|this|letter)\b|\bdo i (have to )?pay\b") and not asks(r"\b(house|home|value|worth)\b"):
             return ["Not with me. The council charges twenty euro to take a letter in, and that's paid on their own page."]
-        if has("who", "real", "robot", "scam", "computer", "council"):
+        if asks(r"\bwho (is|are) (this|you|calling)\b|\bwho s (this|calling)\b|\bare you (a )?(real|robot|person|human|machine|the council)\b|\bis this (a )?(scam|real)\b"):
             return ["I'm Planning Notice, an automated line. I'm not the council. I read you what's on their record."]
-        return ["I don't have an answer to that on this first test line."]
+        return []
 
     def catch_up(self) -> list[str]:
         if not self.unheard:
             return ["What else would you like to know?"]
         missed, self.unheard = self.unheard, []
-        return ["You cut in before I got to this.", *missed]
+        return ["And here's the bit I hadn't got to yet.", *missed]

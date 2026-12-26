@@ -1,6 +1,7 @@
 """Place one test call from this computer.
 
-    python3 server/ring.py
+    python3 server/ring.py                  # rings the saved test phone
+    python3 server/ring.py +14155550123     # rings this number instead; only ring people who said yes
 
 It starts the call server and a tunnel to it, checks that both work, asks Twilio for the exact price, and
 rings only after you type yes. Everything before that yes is free. It stops both when the call ends.
@@ -62,7 +63,8 @@ def ring(client: Client, url: str) -> None:
     print(f"Twilio balance: ${float(client.balance.fetch().balance):.2f}")
     if worst > MAX_COST:
         sys.exit(f"That is over the ${MAX_COST:.2f} limit, so it will not ring.")
-    if input("\nRing your phone now? Type yes: ").strip().lower() != "yes":
+    print(f"Ringing the number that ends in {phone[-3:]}.")
+    if input("\nRing it now? Type yes: ").strip().lower() != "yes":
         sys.exit("Not rung. Nothing was spent.")
     call = client.calls.create(to=phone, from_=sender, url=f"{url}/voice", time_limit=MAX_MINUTES * 60, timeout=25)
     print("Ringing. Leave this window open until the call ends.")
@@ -74,6 +76,11 @@ def ring(client: Client, url: str) -> None:
 def main() -> None:
     load_dotenv(HERE / ".env")
     keys.load()
+    if len(sys.argv) > 1:
+        chosen = keys.clean("TEST_PHONE", " ".join(sys.argv[1:]))
+        if not chosen:
+            sys.exit("Write the number with its country code, like +14155550123 or +353871234567.")
+        os.environ["TEST_PHONE"] = chosen
     if missing := [k for k in NEEDED if not os.environ.get(k)]:
         sys.exit(f"Missing: {', '.join(missing)}. Add them with: python3 server/keys.py")
     running: list[subprocess.Popen] = []

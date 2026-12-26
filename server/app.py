@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import pathlib
@@ -13,6 +14,7 @@ from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from twilio.request_validator import RequestValidator
 
 import register
+from brain import Brain
 from conversation import Call, greeting
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -22,11 +24,7 @@ LOGS = HERE / "logs"
 COUNCIL = os.environ.get("DEMO_COUNCIL", "Roscommon County Council")
 NUMBER = os.environ.get("DEMO_NUMBER", "2660613")
 CODE_WORD = os.environ.get("DEMO_CODE_WORD", "heather")
-# Voices to compare on the test calls. "irish" is not in Twilio's default table, so the first call uses "british".
-VOICES = {
-    "british": {"language": "en-GB"},
-    "irish": {"language": "en-GB", "ttsLanguage": "en-IE", "ttsProvider": "Amazon", "voice": "Niamh-Neural"},
-}
+HOME = tuple(float(x) for x in os.environ.get("DEMO_HOME", "53.584,-8.152").split(","))  # a made-up resident's map point
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -53,11 +51,15 @@ async def voice(request: Request) -> Response:
     attributes = {
         "url": public_url().replace("https://", "wss://") + "/relay",
         "welcomeGreeting": greeting(CODE_WORD),
+        "language": "en-GB",
         "interruptible": "any",
+        # On the first real call the line heard its own voice through the speaker and stopped itself.
+        "echoPromptFiltering": "true",
+        "ignoreBackchannel": "true",  # "yeah" and "mm" do not cut it off
+        "interruptSensitivity": os.environ.get("INTERRUPT_SENSITIVITY", "medium"),
         "dtmfDetection": "true",
         "turnDetection": "true",  # wait while the caller pauses to think
         "events": "speaker-events tokens-played",
-        **VOICES[os.environ.get("VOICE", "british")],
     }
     relay = " ".join(f"{k}={quoteattr(v)}" for k, v in attributes.items())
     xml = f'<?xml version="1.0" encoding="UTF-8"?><Response><Connect><ConversationRelay {relay}/></Connect></Response>'
@@ -88,26 +90,62 @@ async def relay(ws: WebSocket) -> None:
         return
     await ws.accept()
     log = Log()
-    call = Call(register.fetch(COUNCIL, NUMBER), CODE_WORD)
+    call = Call(register.fetch(COUNCIL, NUMBER, HOME), CODE_WORD)
     call.saying = [greeting(CODE_WORD)]
+    brain = Brain(call.app)
+    brain.heard("user", "(answers the phone)")
+    brain.heard("model", greeting(CODE_WORD))
+    speaking: asyncio.Task | None = None
 
     async def send(message: dict) -> None:
         log("out", message)
         await ws.send_text(json.dumps(message))
 
+    async def speak(caller: str) -> None:
+        lines = call.reply(caller)
+        if lines is None and not brain.ready:
+            lines = call.say(["I don't have an answer to that.", *call.catch_up()])
+        if lines is not None:
+            brain.heard("model", " ".join(lines))
+            for i, line in enumerate(lines):
+                await send({"type": "text", "token": line + " ", "last": i == len(lines) - 1})
+            if call.finished:
+                await send({"type": "end"})
+            return
+        call.saying = []
+        async for line in brain.answer():
+            call.saying.append(line)
+            await send({"type": "text", "token": line + " ", "last": False})
+        if call.unheard and not brain.letter:
+            for line in call.catch_up():
+                call.saying.append(line)
+                await send({"type": "text", "token": line + " ", "last": False})
+        await send({"type": "text", "token": "", "last": True})
+        brain.heard("model", " ".join(call.saying))
+        log("ai", {"type": "spend", "eur": round(brain.meter.spent, 6), "calls": brain.meter.calls})
+
+    warming = asyncio.create_task(brain.warm_up()) if brain.ready else None
     try:
         while True:
             message = json.loads(await ws.receive_text())
             log("in", message)
             kind = message.get("type")
             if kind == "interrupt":
-                call.interrupted(message.get("utteranceUntilInterrupt", ""))
+                if speaking and not speaking.done():
+                    speaking.cancel()
+                heard = message.get("utteranceUntilInterrupt", "")
+                brain.heard("model", f"(cut off after: {heard.strip()})")
+                call.interrupted(heard)
             elif (kind == "prompt" and message.get("last", True)) or kind == "dtmf":
-                heard = "say that again" if kind == "dtmf" else message.get("voicePrompt", "")
-                lines = call.reply(heard)
-                for i, line in enumerate(lines):
-                    await send({"type": "text", "token": line + " ", "last": i == len(lines) - 1})
-                if call.finished:
-                    await send({"type": "end"})
+                caller = "say that again" if kind == "dtmf" else message.get("voicePrompt", "")
+                if speaking and not speaking.done():
+                    speaking.cancel()
+                brain.heard("user", caller)
+                speaking = asyncio.create_task(speak(caller))
     except WebSocketDisconnect:
         log("in", {"type": "closed"})
+    finally:
+        for task in (speaking, warming):
+            if task and not task.done():
+                task.cancel()
+        await brain.http.aclose()
