@@ -39,7 +39,7 @@ python3 server/local.py               # the call server, reachable by Twilio
 npm --prefix web run dev              # then open http://localhost:5173/#/judge
 ```
 
-`Dockerfile` is for Google Cloud Run, with one instance, because the page follows a call held in memory. There, nothing anyone says is written to a file or a log.
+It is live at [planningnotice.web.app/#/judge](https://planningnotice.web.app/#/judge). The server runs on Google Cloud Run from this folder's `Dockerfile`, with one instance, because the page follows a call held in memory. There, nothing anyone says is written to a file or a log. `gcloud run deploy planningnotice-line --source server --region europe-west1` puts a new version up with the same settings.
 
 ### Rehearse with a recorded caller
 

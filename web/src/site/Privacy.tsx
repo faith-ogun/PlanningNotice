@@ -123,10 +123,10 @@ const SECTIONS: DocSection[] = [
           <b className="text-ink">Twilio</b> places the calls, sends the messages and sends the sign-up code.
         </p>
         <p>
-          A <b className="text-ink">language model</b> turns the facts into spoken sentences and writes up your draft. <Todo>which provider, and what it keeps</Todo>
+          A <b className="text-ink">language model</b>, Google's Gemini, answers some questions and writes up your draft. <Todo>what it keeps</Todo>
         </p>
         <p>
-          The <b className="text-ink">call server</b> holds the four things above. <Todo>where it is hosted, and in which country your details are stored</Todo>
+          The <b className="text-ink">call server</b> runs on Google Cloud in Belgium. <Todo>in which country your details are stored once sign-up opens</Todo>
         </p>
       </>
     ),

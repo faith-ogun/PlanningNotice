@@ -211,7 +211,9 @@ export function CallPanel({ call }: { call: Replay }) {
         <button onClick={call.restart} aria-label="Restart the call" className="rounded-xl border border-hair-strong p-2.5 text-slate hover:bg-paper">
           <RotateCcw className="size-4" />
         </button>
-        <span className="ml-auto text-right text-sm leading-tight text-muted">Twilio not wired yet</span>
+        <a href="#/judge" className="ml-auto text-right font-semibold leading-tight text-forest hover:underline">
+          Take the real call
+        </a>
       </footer>
     </section>
   )
