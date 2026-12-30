@@ -27,4 +27,13 @@ python3 server/ring.py                # shows the price, rings after you type ye
 python3 server/ring.py +14155550123   # rings another number instead
 ```
 
+### Rehearse with a recorded caller
+
+`rehearse.py` rings the line with nobody on the phone. A hidden Chrome plays recorded lines through Twilio's browser calling, takes turns, cuts in, pauses mid-sentence and can add speakerphone echo. It prints what each side said and the silence the caller really heard, measured in the recording. It costs about $0.074 a minute and stops at $2 in total. The recorded voice is the Mac's own, so it runs on a Mac.
+
+```bash
+npm --prefix server/rehearsal install
+python3 server/rehearse.py --only news    # one short call
+```
+
 Requests that Twilio did not sign are refused. Call logs stay in `server/logs/` and never hold phone numbers.

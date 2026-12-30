@@ -53,6 +53,18 @@ def worst_cost(per_minute: float) -> float:
     return (per_minute + RELAY_PER_MIN) * MAX_MINUTES
 
 
+def start(running: list[subprocess.Popen]) -> str:
+    """Start the tunnel and the call server, and return the address that reaches them."""
+    running.append(subprocess.Popen(["ngrok", "http", str(PORT), "--log=false"], stdout=subprocess.DEVNULL))
+    url = wait_for(tunnel_url, 15, "The tunnel did not start. Nothing was spent.")
+    server = [sys.executable, "-m", "uvicorn", "app:app", "--port", str(PORT), "--log-level", "warning"]
+    running.append(subprocess.Popen(server, cwd=HERE, env={**os.environ, "PUBLIC_URL": url}))
+    reach = lambda: httpx.get(f"{url}/health", timeout=5).json().get("ok")
+    wait_for(reach, 20, "The call server could not be reached. Nothing was spent.")
+    print("The call server is running and Twilio can reach it.")
+    return url
+
+
 def ring(client: Client, url: str) -> None:
     sender, phone = os.environ["TWILIO_NUMBER"], os.environ["TEST_PHONE"]
     price = client.pricing.v2.voice.numbers(phone).fetch(origination_number=sender)
@@ -85,13 +97,7 @@ def main() -> None:
         sys.exit(f"Missing: {', '.join(missing)}. Add them with: python3 server/keys.py")
     running: list[subprocess.Popen] = []
     try:
-        running.append(subprocess.Popen(["ngrok", "http", str(PORT), "--log=false"], stdout=subprocess.DEVNULL))
-        url = wait_for(tunnel_url, 15, "The tunnel did not start. Nothing was spent.")
-        server = [sys.executable, "-m", "uvicorn", "app:app", "--port", str(PORT), "--log-level", "warning"]
-        running.append(subprocess.Popen(server, cwd=HERE, env={**os.environ, "PUBLIC_URL": url}))
-        reach = lambda: httpx.get(f"{url}/health", timeout=5).json().get("ok")
-        wait_for(reach, 20, "The call server could not be reached. Nothing was spent.")
-        print("The call server is running and Twilio can reach it.")
+        url = start(running)
         ring(Client(os.environ["TWILIO_ACCOUNT_SID"], os.environ["TWILIO_AUTH_TOKEN"]), url)
     except TwilioRestException as error:
         sys.exit(f"Twilio said no ({error.code}): {error.msg}")

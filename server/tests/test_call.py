@@ -209,4 +209,13 @@ def test_two_halves_of_a_sentence_are_one_turn(client, monkeypatch):
 
 def test_it_waits_longer_before_deciding_the_caller_is_done(client):
     reply = client.post("/voice", data={"CallSid": "CA1"}, headers=sign(f"{URL}/voice", {"CallSid": "CA1"}))
-    assert 'turnMinSilence="600"' in reply.text and "work away" in reply.text
+    assert 'turnMinSilence="600"' in reply.text and 'speechTimeout="1200"' in reply.text and "work away" in reply.text
+
+
+def test_go_on_after_cutting_in_gets_the_rest_of_the_news():
+    """The slow speaker of 30 Dec 2026: 'Go on', with the line's own words mixed in, never heard the height."""
+    call = Call(APP)
+    call.reply("Yes.")
+    call.interrupted("There's a wind turbine planned near you")
+    rest = " ".join(call.reply("Go on. Wind turbine plans near you."))
+    assert "169 metres" in rest and "entrance" in rest

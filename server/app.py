@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import re
+import secrets
 import time
 from xml.sax.saxutils import quoteattr
 
@@ -61,9 +62,12 @@ async def voice(request: Request) -> Response:
         "interruptSensitivity": os.environ.get("INTERRUPT_SENSITIVITY", "medium"),
         "dtmfDetection": "true",
         "turnDetection": "true",  # wait while the caller pauses to think
+        "speechTimeout": "1200",  # the default, 2000, left 2.2 s of silence after half of all turns (30 Dec 2026)
         "turnMinSilence": "600",  # the default, 300, cut a caller off at "I'm afraid of the" (26 Dec 2026)
         "events": "speaker-events tokens-played",
     }
+    if os.environ.get("REHEARSAL"):  # test calls may try other settings; never set for real ones
+        attributes.update({k: v for k, v in form.items() if k in ("interruptSensitivity", "echoPromptFiltering", "ignoreBackchannel", "turnMinSilence", "speechTimeout")})
     relay = " ".join(f"{k}={quoteattr(v)}" for k, v in attributes.items())
     xml = f'<?xml version="1.0" encoding="UTF-8"?><Response><Connect><ConversationRelay {relay}/></Connect></Response>'
     return Response(xml, media_type="text/xml")
@@ -77,7 +81,7 @@ class Log:
     def __init__(self) -> None:
         LOGS.mkdir(exist_ok=True)
         self.start = time.monotonic()
-        self.path = LOGS / time.strftime("call-%Y%m%d-%H%M%S.jsonl")
+        self.path = LOGS / time.strftime(f"call-%Y%m%d-%H%M%S-{secrets.token_hex(2)}.jsonl")  # calls can start together
 
     def __call__(self, way: str, message: dict) -> None:
         kept = {k: v for k, v in message.items() if k not in self.PRIVATE}
@@ -100,6 +104,7 @@ async def relay(ws: WebSocket) -> None:
     brain.heard("model", greeting(CODE_WORD))
     speaking: asyncio.Task | None = None
     last_said = unfinished = ""
+    begun = True  # whether the caller has heard any of the latest reply
 
     async def send(message: dict) -> None:
         log("out", message)
@@ -133,6 +138,8 @@ async def relay(ws: WebSocket) -> None:
             message = json.loads(await ws.receive_text())
             log("in", message)
             kind = message.get("type")
+            if kind == "info" and message.get("name") == "agentSpeaking" and message.get("value") == "on":
+                begun = True
             if kind == "interrupt":
                 if speaking and not speaking.done():
                     speaking.cancel()
@@ -147,6 +154,10 @@ async def relay(ws: WebSocket) -> None:
                 caller = "say that again" if kind == "dtmf" else message.get("voicePrompt", "")
                 if speaking and not speaking.done():
                     speaking.cancel()
+                if speaking and not begun and not unfinished:  # still finishing: the reply had not been heard yet
+                    unfinished = last_said
+                    brain.unsaid()
+                begun = False
                 brain.heard("user", caller)
                 last_said, unfinished = f"{unfinished} {caller}".strip(), ""
                 caller = last_said

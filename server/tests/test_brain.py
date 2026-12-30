@@ -248,3 +248,31 @@ def test_the_third_real_call_with_the_model_hanging_throughout(monkeypatch, quic
     lines = [line for _, line in timed(b, said)]
     assert "form doesn't allow health details" in " ".join(lines)
     assert "night-time noise" in b.letter and "dust" in b.letter and "chest" not in b.letter
+
+
+def test_a_letter_read_out_as_ordinary_talk_is_still_checked_and_kept(monkeypatch):
+    """A test call on 30 Dec 2026: the model read the letter itself, so it skipped the checks and was lost."""
+    talk = "Let me read that back to you. \"I am worried about noise at night, as my husband has a bad chest. Please put a strict limit on night noise.\"\n\nAre you happy with that?"
+    b, lines = answers(monkeypatch, ("text", talk))
+    assert b.letter == "Please put a strict limit on night noise."
+    assert not any("chest" in line for line in lines) and lines[-1] == "Would you change anything?"
+
+
+@pytest.mark.parametrize("offer, caller, forced", [
+    ("Would you like me to put that in a letter for you?", "Yes, please.", True),
+    ("Would you like me to put that in a letter to the council, asking for a traffic plan?", "Yeah, I'd like that. And I'm afraid of the dust.", True),
+    ("Would you like me to put that in a letter for you?", "No, not yet.", False),
+    ("Is there anything else you'd like to know?", "Yes, who decides?", False),
+])
+def test_a_yes_to_a_letter_has_to_make_a_letter(offer, caller, forced):
+    b = Brain(APP)
+    b.heard("model", offer)
+    b.heard("user", caller)
+    assert b.must_write() is forced
+
+
+def test_a_change_to_the_letter_has_to_change_the_letter():
+    b = Brain(APP)
+    b.letter = "I am worried about the lorries."
+    b.heard("user", "Put in that there's no footpath. People walk along it.")
+    assert b.must_write()

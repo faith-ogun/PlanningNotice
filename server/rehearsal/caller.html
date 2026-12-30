@@ -1,0 +1,64 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Rehearsal caller</title>
+<script>
+// The caller's microphone is a mixer: recorded lines, plus some of the line's own voice, as on speakerphone.
+const audio = new AudioContext({ sampleRate: 48000 });
+const mic = audio.createMediaStreamDestination();
+const tape = audio.createMediaStreamDestination();
+// A fresh copy each time: Twilio's SDK opens the microphone, stops it, and opens it again.
+navigator.mediaDevices.getUserMedia = async () => mic.stream.clone();
+const clips = {};
+let call, recorder, chunks = [];
+
+async function load(name, base64) {
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  clips[name] = await audio.decodeAudioData(bytes.buffer);
+}
+function say(name) {
+  const source = audio.createBufferSource();
+  source.buffer = clips[name];
+  source.connect(mic);
+  source.connect(tape);
+  source.start();
+  return source.buffer.duration;
+}
+async function ring(token, echo, noise, params) {
+  await audio.resume();
+  const hiss = audio.createBufferSource();
+  hiss.buffer = audio.createBuffer(1, audio.sampleRate * 2, audio.sampleRate);
+  hiss.buffer.getChannelData(0).forEach((_, i, d) => (d[i] = (Math.random() * 2 - 1) * noise));
+  hiss.loop = true;
+  hiss.connect(mic);
+  hiss.start();
+  const device = new Twilio.Device(token, { logLevel: "error", codecPreferences: ["pcmu"] }); // the codec of a phone line
+  call = await device.connect({ params });
+  window.state = "ringing";
+  call.on("accept", async () => {
+    recorder = new MediaRecorder(tape.stream, { mimeType: "audio/webm" });
+    recorder.ondataavailable = (e) => chunks.push(e.data);
+    recorder.start(500);
+    window.state = "open";
+    let sound;
+    for (let i = 0; i < 100 && !(sound = call.getRemoteStream())?.getAudioTracks().length; i++) await new Promise((r) => setTimeout(r, 50));
+    if (!sound) return (window.state = "error no sound from the line");
+    const line = audio.createMediaStreamSource(sound);
+    line.connect(tape);
+    const back = audio.createGain();
+    back.gain.value = echo;
+    const late = audio.createDelay();
+    late.delayTime.value = 0.12;
+    line.connect(back).connect(late).connect(mic);
+  });
+  call.on("disconnect", () => (window.state = "closed"));
+  call.on("error", (e) => (window.state = `error ${e.code} ${e.message}`));
+}
+async function recording() {
+  if (!recorder) return "";
+  if (recorder.state !== "inactive") await new Promise((r) => ((recorder.onstop = r), recorder.stop()));
+  const bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  return btoa(text);
+}
+</script>

@@ -33,6 +33,8 @@ def test_blank_settings_come_from_secret_manager(monkeypatch):
     monkeypatch.setenv("TWILIO_ACCOUNT_SID", "already-set")
     monkeypatch.setenv("TWILIO_AUTH_TOKEN", "")
     monkeypatch.setenv("TEST_PHONE", "")
+    monkeypatch.setenv("TWILIO_API_KEY", "k")
+    monkeypatch.setenv("TWILIO_API_SECRET", "s")
     keys.load()
     import os
 

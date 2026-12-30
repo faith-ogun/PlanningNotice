@@ -1,0 +1,7 @@
+{
+  "name": "planningnotice-rehearsal",
+  "private": true,
+  "type": "module",
+  "description": "A recorded caller that rings the line through Twilio's browser calling",
+  "dependencies": { "@twilio/voice-sdk": "^2.19.2", "puppeteer-core": "^24.0.0" }
+}

@@ -17,12 +17,12 @@ from collections.abc import AsyncIterator
 
 import httpx
 
-from backup import Backup
+from backup import YES, Backup, plain
 from register import Application, unsupported_numbers
 from spend import Meter
 
 MODEL = os.environ.get("MODEL", "gemini-4-hydrogen")
-SECOND_TRY_AFTER = 1.0  # seconds
+SECOND_TRY_AFTER = 0.5  # seconds
 HOLD_AFTER = 1.2
 GIVE_UP_AFTER = 3.0
 HOLDING = ["Let me see now.", "One second now.", "Bear with me now."]
@@ -46,6 +46,11 @@ HEALTH = re.compile(
     re.I,
 )
 HEALTH_LEFT_OUT = "I've left out the part about health. The council puts letters online, and its form doesn't allow health details."
+
+# On a test call (30 Dec 2026) the model read a letter aloud as ordinary talk, so it was never checked or kept.
+READS_LIKE_A_LETTER = re.compile(r"""^["'\u201c\u2018]?\s*(I('m| am) (writing|also|very )?\s*(worried|concerned|about|to)|I (would (like to )?)?ask (the council|that|for)|Finally, I|Please (put|make|require|set|ensure))""", re.I)
+ASKS_FOR_LETTER = re.compile(r"\b(put|write|include|add|take out|remove|change)\b.*\b(letter|that|it|them|council|in|out|sentence)\b", re.I)
+OFFERS_LETTER = re.compile(r"\b(put|write|add|include)\b[^?]*\b(letter|council)\b[^?]*\?", re.I)
 
 SYSTEM = """You are PlanningNotice, an automated phone line in Ireland. You ring people when a planning application is lodged near their home. You are not the council. You are talking to an older person on the phone.
 
@@ -162,6 +167,15 @@ class Brain:
         if self.history and self.history[-1]["role"] == "model":
             self.history.pop()
 
+    def must_write(self) -> bool:
+        """The caller has just said yes to a letter, or asked for a change to it: the model has to use write_letter."""
+        users = [h["parts"][0]["text"] for h in self.history if h["role"] == "user"]
+        models = [h["parts"][0]["text"] for h in self.history if h["role"] == "model"]
+        last = users[-1] if users else ""
+        refused = re.match(r"\W*(no|nope|not)\b", last, re.I)
+        agreed = bool(models and OFFERS_LETTER.search(models[-1]) and YES.search(plain(last)) and not refused)
+        return agreed or bool(self.letter and "?" not in last and ASKS_FOR_LETTER.search(last))
+
     async def stream(self) -> AsyncIterator[tuple[str, str]]:
         """Yield ('text', piece) as it arrives, or ('letter', whole letter)."""
         body = {
@@ -170,6 +184,8 @@ class Brain:
             "tools": [TOOL],
             "generationConfig": {"maxOutputTokens": 300, "temperature": 0.3, "thinkingConfig": {"thinkingLevel": "MINIMAL"}},
         }
+        if self.must_write():
+            body["toolConfig"] = {"functionCallingConfig": {"mode": "ANY", "allowedFunctionNames": ["write_letter"]}}
         usage: dict = {}
         try:
             async with self.http.stream("POST", self.url("streamGenerateContent"), params={"alt": "sse"}, json=body, headers={"Authorization": f"Bearer {Token.get()}"}) as reply:
@@ -269,7 +285,7 @@ class Brain:
                 yield line
 
     async def sentences(self) -> AsyncIterator[str]:
-        waiting, unsure, letter = "", False, False
+        waiting, unsure, letter, dictated = "", False, False, []
         async with contextlib.aclosing(self.raced()) as pieces:
             async for kind, piece in pieces:  # read to the end, so Google's token count is always seen
                 if kind == "letter" and not letter:
@@ -279,12 +295,20 @@ class Brain:
                 if letter:
                     continue
                 waiting += piece
-                while match := re.match(r"\s*(.+?[.!?])(?=\s)", waiting, re.S):
+                while match := re.match(r"\s*(.+?[.!?][\"\u201d']?)(?=\s)", waiting, re.S):
                     waiting = waiting[match.end():]
+                    if dictated or READS_LIKE_A_LETTER.search(match.group(1).strip()):
+                        dictated.append(match.group(1).strip())  # a letter in disguise: held back and checked whole
+                        continue
                     line = checked(match.group(1).strip(), self.app)
                     if line != UNSURE or not unsure:
                         yield line
                     unsure = unsure or line == UNSURE
+        if dictated and not letter:
+            whole = [s for s in [*dictated, waiting.strip()] if s and not s.endswith("?")]
+            for line in self.read_back(re.sub("[\"\u201c\u201d]", "", " ".join(whole))):
+                yield line
+            return
         if waiting.strip() and not letter and ((line := checked(waiting.strip(), self.app)) != UNSURE or not unsure):
             yield line
 

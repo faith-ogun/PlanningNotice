@@ -25,6 +25,10 @@ SECRETS = {
 }
 
 
+# made and saved by rehearse.py, never typed in
+MADE = {"TWILIO_API_KEY": "twilio-api-key", "TWILIO_API_SECRET": "twilio-api-secret"}
+
+
 def gcloud(*args: str, value: str | None = None) -> subprocess.CompletedProcess:
     project = os.environ["SECRETS_PROJECT"]
     return subprocess.run(["gcloud", "secrets", *args, f"--project={project}", "--quiet"], input=value, capture_output=True, text=True)
@@ -34,7 +38,7 @@ def load() -> None:
     """Fill in any setting that is still blank from Secret Manager."""
     if not os.environ.get("SECRETS_PROJECT"):
         return
-    for setting, (name, _, _) in SECRETS.items():
+    for setting, name in {**{k: v[0] for k, v in SECRETS.items()}, **MADE}.items():
         if not os.environ.get(setting):
             found = gcloud("versions", "access", "latest", f"--secret={name}")
             if found.returncode == 0:

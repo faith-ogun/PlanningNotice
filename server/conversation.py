@@ -81,6 +81,17 @@ class Call:
         spoken = words(caller).split()
         return bool(self.cut) and "?" not in caller and len(spoken) >= 3 and " ".join(spoken[:-1]) in self.cut_after
 
+    def without_echo(self, caller: str) -> str:
+        """Drop a sentence that is the line's own voice coming back: 'Wind turbine plans near you.'"""
+        spoken = set(self.cut_after.split())
+        kept = []
+        for sentence in re.findall(r"[^.?!]+[.?!]*", caller):
+            its = words(sentence).split()
+            echo = len(its) >= 3 and "?" not in sentence and sum(w in spoken for w in its) >= 0.75 * len(its)
+            if not echo:
+                kept.append(sentence.strip())
+        return " ".join(kept) or caller
+
     def reply(self, caller: str) -> list[str] | None:
         """What the code says by itself, or None when the question is for the AI model."""
         if self.is_echo(caller):
@@ -88,6 +99,7 @@ class Call:
             self.unheard = [s for s in self.unheard if s not in self.cut or s not in facts]
             lines, self.cut = self.cut, []
             return self.say(lines)
+        caller = self.without_echo(caller)
         self.cut = []
         said = words(caller)
         has = lambda *options: any(re.search(rf"\b{o}\b", said) for o in options)
@@ -108,6 +120,8 @@ class Call:
             return self.say(["No bother at all. Mind yourself. Goodbye."])
         if re.search(r"(\d[ -]?){12,}", caller) or has("card number", "credit card", "visa", "mastercard"):
             return self.say(["Keep your card safe, you won't need it with me. Any fee is paid to the council, on their own page."])
+        if self.told and self.unheard and not self.offered_rest and YES.search(said) and "?" not in caller and len(said.split()) <= 6 and not worries_in(caller):
+            self.offered_rest = True  # cut in, then "go on": they want the rest of the news
         if self.offered_rest:
             self.offered_rest = False
             if YES.search(said) and not NO.search(said) and not worries_in(caller):
