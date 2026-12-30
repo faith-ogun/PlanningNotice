@@ -60,6 +60,8 @@ READS_LIKE_A_LETTER = re.compile(r"""^["'\u201c\u2018]?\s*(I('m| am) (writing|al
 ASKS_FOR_LETTER = re.compile(r"\b(put|write|include|add|take out|remove|change)\b.*\b(letter|that|it|them|council|in|out|sentence)\b", re.I)
 OFFERS_LETTER = re.compile(r"\b(put|write|add|include)\b[^?]*\b(letter|council)\b[^?]*\?", re.I)
 
+CHANGES = re.compile(r"\b(change|instead|rather|also|as well|too|remove|without|leave out|leave that out|shorter|longer|mention|say|don't say|start again|stronger|wrong|not right)\b", re.I)
+
 # "What do I do about that?" is not a yes, though it has "do" in it (30 Dec 2026).
 AGREES = re.compile(r"((oh|ah|well|sure|right|um|and) )*(yes|yeah|yep|ya|aye|please|do\b(?! (i|you|they|we))|sure|ok|okay|go on|go ahead|go for it|work away|grand|perfect|lovely|i would|i d (like|love) (that|to)|i ll|that d be|that would be|if you (would|could|like|don t mind)|might as well|you (may|might) as well|put (it|that)|write (it|that))\b")
 
@@ -120,7 +122,10 @@ def by_code(call: Call, brain: Brain, caller: str) -> list[str] | None:
     """What the code says by itself, or None for the AI. The caller's words must already be in the conversation."""
     brain.backup.listen(caller)
     call.has_letter, call.letter_due = bool(brain.letter), brain.must_write()
-    if brain.letter and re.search(r"\bread\b.*\b(again|back|out|it)\b|\b(say|repeat) (it|that)\b|\bpardon\b", plain(caller)):
+    said, offered, call.offered_letter = plain(caller), call.offered_letter, False
+    go_back = offered and "?" not in caller and AGREES.match(said)
+    read_again = re.search(r"\bread\b.*\b(again|back|out|it)\b|\b(say|repeat) (it|that)\b|\bpardon\b", said)
+    if brain.letter and (go_back or read_again):
         return call.say(["Here it is again.", *re.split(r"(?<=[.!?])\s+", brain.letter), "Would you change anything?"])  # word for word
     return call.reply(caller)
 
@@ -248,8 +253,14 @@ class Brain:
 
     def may_write(self) -> bool:
         """Some models write a letter at the first worry. They only get the tool once a letter has been asked for."""
-        users = " ".join(h["parts"][0]["text"] for h in self.history if h["role"] == "user")
-        return bool(self.letter or ASKS_FOR_LETTER.search(users) or re.search(r"\b(letter|tell them|object)\b", users, re.I))
+        said = [h["parts"][0]["text"] for h in self.history if h["role"] == "user"]
+        if said and "?" in said[-1] and not ASKS_FOR_LETTER.search(said[-1]):
+            return False  # "Is that right behind my house?" was answered with the letter (30 Dec 2026)
+        if self.letter:  # a plain "Yes." had the letter written all over again (30 Dec 2026)
+            last = said[-1] if said else ""
+            return bool(ASKS_FOR_LETTER.search(last) or topics(last) or CHANGES.search(last))
+        users = " ".join(said)
+        return bool( ASKS_FOR_LETTER.search(users) or re.search(r"\b(letter|tell them|object)\b", users, re.I))
 
     async def stream(self, which: int = 0) -> AsyncIterator[tuple[str, str]]:
         """Yield ('text', piece) as it arrives, or ('letter', whole letter)."""
@@ -331,10 +342,11 @@ class Brain:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def answer(self, caller: str = "", draft: Draft | None = None) -> AsyncIterator[str]:
+    async def answer(self, caller: str = "", draft: Draft | None = None, just_cut_in: bool = False) -> AsyncIterator[str]:
         """The reply, one checked sentence at a time. The caller is never left in silence.
 
-        Nothing yet after HOLD_AFTER seconds: a short holding line. Nothing after GIVE_UP_AFTER: the code answers.
+        Nothing yet after HOLD_AFTER seconds: a short holding line, unless they have just cut in: then it would talk
+        over them again. Nothing after GIVE_UP_AFTER: the code answers.
         """
         lines = draft.sentences() if draft else self.sentences()
         following = asyncio.ensure_future(anext(lines, None))
@@ -346,8 +358,9 @@ class Brain:
             else:
                 done, _ = await asyncio.wait({following}, timeout=HOLD_AFTER)
             if not done and not letter_due:
-                self.held += 1
-                yield HOLDING[self.held % len(HOLDING)]
+                if not just_cut_in:
+                    self.held += 1
+                    yield HOLDING[self.held % len(HOLDING)]
                 done, _ = await asyncio.wait({following}, timeout=GIVE_UP_AFTER - HOLD_AFTER)
             while done and (line := following.result()) is not None:
                 spoken = True
@@ -389,6 +402,8 @@ class Brain:
                     if line != UNSURE or not unsure:
                         yield line
                     unsure = unsure or line == UNSURE
+        if dictated and not letter and self.letter and not self.may_write():
+            return  # they asked something, and it began to read the letter: that is no answer
         if dictated and not letter:
             whole = [s for s in [*dictated, waiting.strip()] if s and not s.endswith("?")]
             for line in self.read_back(re.sub("[\"\u201c\u201d]", "", " ".join(whole))):
@@ -415,6 +430,8 @@ class Brain:
         if not kept:
             return [HEALTH_LEFT_OUT, "What would you like to ask the council to do about it?"]
         first = not self.letter
+        if first:  # every worry they gave goes in, whatever the model left out
+            kept += [WORRIES[i][2] for i in sorted(set(self.backup.worries) - topics(" ".join(kept)))]
         self.letter = " ".join(kept)
         opening = "Here it is, nice and slow, so you can check it." if first else "That's in. Here's how it reads now."
         explain = []

@@ -1,4 +1,5 @@
 import asyncio
+import dataclasses
 import json
 import pathlib
 import time
@@ -406,3 +407,112 @@ def test_it_does_not_wait_for_ever(client, thinking, monkeypatch):
         says(ws, "I'd be worried about the noise and the")
         first, text = hears(ws)
     assert 0.15 < first < 0.4 and "the noise" in text
+
+
+@pytest.fixture
+def a_kilometre_away(monkeypatch):
+    monkeypatch.setattr(server, "record", lambda: dataclasses.replace(APP, distance_km=1.07))
+
+
+def cuts_in(ws, heard="You said: Is there a second one"):
+    ws.send_text(json.dumps({"type": "info", "name": "agentSpeaking", "value": "on"}))
+    ws.send_text(json.dumps({"type": "info", "name": "agentSpeaking", "value": "off"}))
+    ws.send_text(json.dumps({"type": "interrupt", "utteranceUntilInterrupt": heard, "durationUntilInterruptMs": 900}))
+
+
+def test_faiths_cut_in_word_by_word(client, thinking, a_kilometre_away):
+    """30 Dec 2026: 'Wish.' 'So is that...' 'is that right behind my house?' It talked over her three times."""
+    with client.websocket_connect("/relay", headers=sign("wss://calls.test/relay", {})) as ws:
+        told_the_news(ws)
+        says(ws, "Is there a second one?")
+        hears(ws)
+        cuts_in(ws)
+        says(ws, "Wish.")
+        time.sleep(0.5)
+        says(ws, "So is", last=False)
+        time.sleep(0.4)
+        says(ws, "So is that...")
+        time.sleep(0.6)
+        says(ws, "is that right", last=False)
+        time.sleep(0.5)
+        says(ws, "is that right behind my house?")
+        first, text = hears(ws)  # the first thing it says after she cut in is the answer
+    assert text.startswith("It's about 1.1 kilometres from your home") and first < 0.3
+
+
+def test_one_stray_word_gets_a_go_on(client, thinking, monkeypatch):
+    monkeypatch.setattr(server, "HEAR_OUT", 0.2)
+    with client.websocket_connect("/relay", headers=sign("wss://calls.test/relay", {})) as ws:
+        told_the_news(ws)
+        says(ws, "Is there a second one?")
+        hears(ws)
+        cuts_in(ws)
+        says(ws, "Wish.")
+        assert hears(ws)[1] == server.LISTENING
+
+
+def test_a_short_answer_that_is_not_after_a_cut_in_is_not_made_to_wait(client, thinking):
+    with client.websocket_connect("/relay", headers=sign("wss://calls.test/relay", {})) as ws:
+        told_the_news(ws)
+        says(ws, "The lorries.")
+        first, text = hears(ws)
+    assert first < 0.3 and "the lorries" in text
+
+
+def test_it_says_nothing_while_the_caller_is_talking(client, thinking):
+    with client.websocket_connect("/relay", headers=sign("wss://calls.test/relay", {})) as ws:
+        told_the_news(ws)
+        says(ws, "Is there a second one?")
+        time.sleep(0.1)  # the model is still thinking
+        says(ws, "or a third", last=False)
+        time.sleep(0.6)
+        says(ws, "Or a third?")
+        assert hears(ws)[1].lower().rstrip("?") == "you said: is there a second one? or a third"
+
+
+def test_cutting_in_on_the_letter_is_answered_and_then_the_letter_is_offered_again(client, thinking, a_kilometre_away, monkeypatch):
+    async def stream(self, which=0):
+        yield "letter", "I am worried about the noise at night. I ask the council to put a limit on it."
+
+    monkeypatch.setattr(server.Brain, "stream", stream)
+    with client.websocket_connect("/relay", headers=sign("wss://calls.test/relay", {})) as ws:
+        told_the_news(ws)
+        for said in ("I'm worried about the noise.", "Yes, please do."):
+            says(ws, said)
+            reply = hears(ws)[1]
+            ws.send_text(json.dumps({"type": "info", "name": "agentSpeaking", "value": "on"}))
+        assert "Here it is" in reply
+        cuts_in(ws, "I'll write that down for you now. Here it is, nice")
+        says(ws, "Is that right behind my house?")
+        answer = hears(ws)[1]
+        assert answer.startswith("It's about 1.1 kilometres") and answer.endswith(server.BACK_TO_LETTER)
+        ws.send_text(json.dumps({"type": "info", "name": "agentSpeaking", "value": "on"}))
+        says(ws, "Yeah.")
+        assert "I am worried about the noise at night." in hears(ws)[1]
+
+
+@pytest.mark.parametrize("said", ["I think that's fine.", "That's good.", "No, that's fine, thanks."])
+def test_thats_fine_needs_no_thinking(said):
+    call = Call(APP, told=True)
+    call.has_letter = True
+    assert call.reply(said)[0] == "That's your letter done, so."
+
+
+def test_the_offer_to_go_back_survives_being_talked_over(client, thinking, a_kilometre_away, monkeypatch):
+    async def stream(self, which=0):
+        yield "letter", "I am worried about the noise at night."
+
+    monkeypatch.setattr(server.Brain, "stream", stream)
+    with client.websocket_connect("/relay", headers=sign("wss://calls.test/relay", {})) as ws:
+        told_the_news(ws)
+        for said in ("I'm worried about the noise.", "Yes, please do."):
+            says(ws, said)
+            hears(ws)
+            ws.send_text(json.dumps({"type": "info", "name": "agentSpeaking", "value": "on"}))
+        cuts_in(ws, "I'll write that down for you now. Here it is, nice")
+        for piece, pause in (("Wish.", 0.9), ("So is that?", 0.9)):
+            says(ws, piece)
+            time.sleep(pause)
+        says(ws, "Is that right behind my house?")
+        answer = hears(ws)[1]
+    assert answer.startswith("It's about 1.1 kilometres") and answer.endswith(server.BACK_TO_LETTER)

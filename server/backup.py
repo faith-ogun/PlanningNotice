@@ -14,7 +14,7 @@ WORRIES = [
     (r"\blorr(y|ies)\b|\btrucks?\b|\btraffic\b|\bnarrow road\b", "the lorries", "I am worried about lorries on a narrow local road. I ask the council to require a traffic plan for the works."),
     (r"\bfootpaths?\b|\bwalk(ing)? (on|along|down)\b", "there being no footpath", "There is no footpath, and people walk along the road."),
     (r"\bdust\w*\b|\bdirt\b", "the dust", "I am worried about dust from the works. I ask the council to require that it is controlled."),
-    (r"\b(value|worth|price)\b.*\b(house|home|place)\b|\b(house|home|place)\b.*\b(value|worth|price)\b", "the value of your home", "I am worried about the value of my home."),
+    (r"\bdevalu\w*|\b(value|worth|price|sell)\b.*\b(house|home|place|property)\b|\b(house|home|place|property)\b.*\b(value|worth|price|sell)\b", "the value of your home", "I am worried about the value of my home."),
     (r"\bshadows?\b|\bflicker\w*\b", "the shadow from the blades", "I am worried about shadow flicker from the blades. I ask the council to limit it at nearby homes."),
     (r"\b(birds?|bats?|wildlife|animals?|cattle|horses?)\b", "the animals and birds", "I am worried about the effect on animals and birds. I ask the council to look at this closely."),
     (r"\b(flood\w*|drain\w*|(the|our|my) (water|well|stream|river))\b", "the water", "I am worried about water and drainage. I ask the council to look at this closely."),

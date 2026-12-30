@@ -12,7 +12,7 @@ Fixed code answers what must never be wrong (the fee, the closing date, card det
 
 The caller is not left in silence. The AI begins its answer on the words so far, while Twilio is still making sure the caller has finished, and that answer is used only if not one word changes. If a model is slow, a different one races it; after 0.9 seconds a short holding line plays, and after 2.4 the code answers by itself (`backup.py`), letter included.
 
-On the phone, it keeps track of which facts the caller heard before they cut in, joins the two halves of a sentence they were still finishing, waits a little longer when a sentence stops on a word like "the", and ignores its own echo on speaker. Every AI call is counted in euro, with a cap for each phone call and for the day.
+On the phone, it keeps track of which facts the caller heard before they cut in, joins the two halves of a sentence they were still finishing, waits a little longer when a sentence stops on a word like "the", gives way to someone who has just cut in (no filler lines, and time to finish a thought that starts with one word), offers to go back to a letter that was cut off, and ignores its own echo on speaker. Every AI call is counted in euro, with a cap for each phone call and for the day.
 
 ## Run it
 

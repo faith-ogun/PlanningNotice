@@ -33,6 +33,17 @@ def rang_us_greeting() -> str:
     return "Hello, this is Planning Notice, an automated planning line. If you have our website open, key in the four numbers you see there. I'll talk to you as if you lived near Knockcroghery, in Roscommon. Have you a minute?"
 
 
+# Faith's phone was on Do Not Disturb (30 Dec 2026), so her voicemail answered and the line talked to it.
+VOICEMAIL = re.compile(
+    r"\b(leave|record) (a|your|me a) (short )?message\b|\bafter the (tone|beep)\b|\bvoice ?mail\b|\bmailbox\b|\bthe person you (are|re) (calling|trying)\b"
+    r"|\b(can t|cannot|unable to) (take|come to|answer) (your|the|my) (call|phone)\b|\b(customer|number|person) .*\b(not available|unavailable|switched off)\b"
+)
+NEAR = (
+    r"\bhow (near|close|far)\b"
+    r"|\b(near|beside|behind|in front of|close to|by|next to|right by|across from|at the back of|on top of) (me|us|my|our)\b"
+)
+
+
 def news(app: Application) -> list[str]:
     """What the line has to tell, one fact to a sentence."""
     lines = ["There's a wind turbine planned near you." if app.is_turbine else "There's a planning application near you."]
@@ -58,6 +69,9 @@ class Call:
     asked_to_go: bool = False
     offered_rest: bool = False
     has_letter: bool = False  # these two are kept up to date by brain.by_code
+    letter_cut: bool = False  # they cut in while it was being read, so it is offered again
+    offered_letter: bool = False
+    voicemail: bool = False
     letter_due: bool = False  # they have just said yes to a letter, or asked for a change to it
     finished: bool = False
 
@@ -114,6 +128,9 @@ class Call:
         self.cut = []
         said = words(caller)
         has = lambda *options: any(re.search(rf"\b{o}\b", said) for o in options)
+        if not self.told and VOICEMAIL.search(said):
+            self.voicemail = self.finished = True
+            return self.say([])
         if has("go away", "leave me alone", "not interested", "stop (calling|ringing)", "don t (call|ring)( me)?( again)?"):
             # 'Work away' and 'go ahead' can be misheard as 'go away' (26 Dec 2026), so it checks once before it goes.
             if has("go away") and not self.told and not self.asked_to_go:
@@ -147,7 +164,7 @@ class Call:
         if has("say that again", "repeat that", "repeat it", "pardon", "tell me again"):
             self.unheard = []
             return self.say(news(self.app))
-        if re.match(r"(ah |oh |well )*(that s |that is )?(thanks|thank you|lovely|grand|perfect|great|brilliant)\b", said) and len(said.split()) <= 6 and "?" not in caller and not worries_in(caller) and not has("yes", "but", "and", "put", "write", "do"):
+        if re.match(r"(ah |oh |well |no |i think )*(that s |that is |it s )?(all )?(thanks|thank you|lovely|grand|perfect|great|brilliant|fine|good)\b", said) and len(said.split()) <= 6 and "?" not in caller and not worries_in(caller) and not has("yes", "but", "and", "put", "write", "do"):
             return self.say(["That's your letter done, so." if self.has_letter else "You're welcome.", "Is there anything else you'd like to ask me?"])
         if worry := self.worry(caller, said):
             return self.say(worry)
@@ -156,21 +173,24 @@ class Call:
 
     def worry(self, caller: str, said: str) -> list[str]:
         """The heart of the call, so it never waits for the AI: a worry is taken down and a letter is offered."""
+        where = [self.distance()] if self.app.distance_km is not None and re.search(NEAR, said) else []
         their = joined([WORRIES[i][1] for i in worries_in(caller)]) if worries_in(caller) else ""
         if not their or self.has_letter or re.search(r"\b(put|write|include|add|tell)\b", said):
             return []
         if re.search(r"\bwhat (do|can|should|will) (i|we) do\b|\bwho (do|would|can|should) (i|we) (complain|talk|write|go)\b", said):
-            return [f"You can write to the council about {their}.", OFFER]
+            return [*where, f"You can write to the council about {their}.", OFFER]
         if "?" in caller or re.match(r"(how|will|would|does|do|is|are|can|could|what|when|where|why|who)\b", said):
             return []  # a question about it is for the AI
-        return [f"I hear you about {their}.", OFFER]
+        return [*where, f"I hear you about {their}.", OFFER]
+
+    def distance(self) -> str:
+        return f"It's about {self.app.distance_km:.1f} kilometres from your home, in a straight line."
 
     def known_answer(self, said: str, question: bool) -> list[str]:
         """Questions the code answers by itself: instant, and never left to the AI model."""
         app, asks = self.app, lambda pattern: re.search(pattern, said)
-        near = r"\bhow (near|close|far)\b|\b(near|beside|close to|by|next to|right by) (me|us|my|our)\b"
-        if app.distance_km is not None and asks(near) and not worries_in(said):
-            return [f"It's about {app.distance_km:.1f} kilometres from your home, in a straight line."]
+        if app.distance_km is not None and asks(NEAR) and not worries_in(said):
+            return [self.distance()]
         if question and asks(r"\b(dig|digging|cable|cables|trench|entrance)\b"):
             lines = []
             if app.cable_m and app.cable_road:

@@ -462,3 +462,77 @@ def test_a_traffic_plan_is_a_fair_request_for_a_road_with_no_footpath():
     b.heard("user", "There's no footpath, people walk along it.")
     b.read_back("There is no footpath and people walk along the road. I ask the council to require a traffic plan.")
     assert "traffic plan" in b.letter
+
+
+def test_no_filler_is_said_to_someone_who_has_just_cut_in(monkeypatch, quick):
+    slow_model(monkeypatch, None)
+    b = Brain(APP)
+
+    async def go():
+        return [line async for line in b.answer("Who are they, though?", just_cut_in=True)]
+
+    lines = asyncio.run(go())
+    assert lines and not any(line in brain_module.HOLDING for line in lines)
+
+
+@pytest.mark.parametrize("said, writes", [("Is that right behind my house?", False), ("Would you put in the lorries as well?", True), ("Take out the second sentence.", True)])
+def test_a_question_is_not_answered_with_the_letter(said, writes):
+    b = Brain(APP)
+    b.letter = "I am worried about the noise."
+    b.heard("user", said)
+    assert b.may_write() is writes
+
+
+def test_faiths_worry_was_only_half_heard():
+    call, b = Call(APP, told=True), Brain(APP)
+    said = "Wait. Like, right behind my house. I'm worried about the noise and it devaluing the house."
+    b.heard("user", said)
+    lines = brain_module.by_code(call, b, said)
+    assert lines[0].startswith("It's about 1.1 kilometres") and lines[1] == "I hear you about the noise and the value of your home."
+
+
+def test_the_first_letter_holds_every_worry_even_if_the_model_drops_one():
+    b = Brain(APP)
+    said = "I'm worried about the noise and it devaluing the house."
+    b.heard("user", said)
+    b.backup.listen(said)
+    b.read_back("I am worried about the noise from the turbine.")
+    assert "noise" in b.letter and "value of my home" in b.letter
+
+
+def test_a_worry_taken_out_stays_out():
+    b = Brain(APP)
+    b.heard("user", "I'm worried about the noise and the lorries.")
+    b.backup.listen("I'm worried about the noise and the lorries.")
+    b.letter = "I am worried about the noise. I am worried about the lorries."
+    b.heard("user", "Take out the lorries.")
+    b.read_back("I am worried about the noise.")
+    assert b.letter == "I am worried about the noise."
+
+
+def test_yes_goes_back_to_the_letter_and_does_not_write_a_new_one():
+    call, b = Call(APP, told=True), Brain(APP)
+    b.letter, call.offered_letter = "I am worried about the noise.", True
+    b.heard("model", "You can write to the council about it. Will I go back to your letter?")
+    b.heard("user", "Yes please.")
+    assert brain_module.by_code(call, b, "Yes please.")[1] == "I am worried about the noise."
+
+
+@pytest.mark.parametrize("said, writes", [("Yes.", False), ("I think so.", False), ("Say it's the lorries at night.", True), ("Make it shorter.", True), ("And there's no footpath.", True), ("That's wrong, I never said that.", True)])
+def test_the_letter_is_rewritten_only_when_something_changes(said, writes):
+    b = Brain(APP)
+    b.letter = "I am worried about the noise."
+    b.heard("user", said)
+    assert b.may_write() is writes
+
+
+def test_reading_out_the_letter_is_not_an_answer_to_a_question(monkeypatch):
+    async def stream(self, which=0):
+        yield "text", "That's in. I am worried about the noise. I ask the council for a limit. "
+
+    monkeypatch.setattr(Brain, "stream", stream)
+    b = Brain(APP)
+    b.letter = "I am worried about the noise."
+    b.heard("user", "So is that near the school?")
+    said = " ".join(line for _, line in timed(b, "So is that near the school?"))
+    assert "I am worried" not in said

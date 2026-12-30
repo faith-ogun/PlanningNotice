@@ -40,8 +40,13 @@ SETTLED_AFTER = 0.5  # seconds without a new word before the answer is begun; ne
 FINISHED_AFTER = 0.25  # the same when the words end in a full stop or a question mark
 DRAFTS_PER_TURN = 3
 HEAR_OUT = 1.2  # seconds to wait for the rest when a sentence stops on a word that can't end one: "I'm afraid of the"
-UNFINISHED = re.compile(r"\b(the|an?|of|and|my|our|his|her|their|to|about|with|for|from|because|but|or|if|is|are|was|i'm|i'd|it's)[\s,]*$", re.I)
-SMALL_TALK = [*HOLDING, WRITING, CHANGING]  # said to fill a gap, so hearing one is not hearing an answer
+UNFINISHED = re.compile(r"(\b(the|an?|of|and|my|our|his|her|their|to|about|with|for|from|because|but|or|if|is|are|was|so|i'm|i'd|it's)[\s,]*|\.\.\.|\u2026)$", re.I)
+WHOLE = re.compile(r"\b(yes|yeah|yep|no|nope|stop|pardon|sorry|thanks|thank you|goodbye|bye|ok|okay|go on|go ahead|work away|please|grand|lovely|fine|repeat|who|what|which|when|where|why|how|really)\b", re.I)
+LISTENING = "Go on, I'm listening."
+BACK_TO_LETTER = "Will I go back to your letter?"
+NO_ANSWER_NOTE = "Nobody picked up. If your phone is on Do Not Disturb, turn that off and try again."
+VOICEMAIL_NOTE = "Your voicemail picked up. If your phone is on Do Not Disturb, turn that off and try again."
+SMALL_TALK = [*HOLDING, WRITING, CHANGING, LISTENING]  # said to fill a gap, so hearing one is not hearing an answer
 
 FOUND_PAGE = "Got you. Our call will show on your screen now. Have you a minute?"
 NO_PAGE = "I don't know those numbers, but we can talk all the same. Have you a minute?"
@@ -143,7 +148,7 @@ async def call_status(request: Request) -> Response:
         if state == "ringing":
             feed.status("ringing")
         elif state in ("no-answer", "busy", "failed", "canceled"):
-            feed.status("ended", {"no-answer": "Nobody picked up.", "busy": "That phone was busy."}.get(state, "The call didn't get through."))
+            feed.status("ended", {"no-answer": NO_ANSWER_NOTE, "busy": "That phone was busy."}.get(state, "The call didn't get through."))
         elif state == "completed":
             feed.status("ended")
     return Response(status_code=204)
@@ -197,6 +202,8 @@ async def relay(ws: WebSocket) -> None:
     draft: Draft | None = None
     drafts, so_far = 0, ""
     hearing_out = False
+    letter_was_cut = False  # the reply now being given ends by offering to go back to the letter
+    just_cut_in = False  # until the line has said something to its end again
     feed = None  # the judge's page, when there is one watching
     quiet_since: float | None = None  # when the last voice stopped
     asked_still_there = False
@@ -256,12 +263,22 @@ async def relay(ws: WebSocket) -> None:
         thinking = draft = None
 
     async def speak(caller: str, early: Draft | None) -> None:
-        nonlocal hearing_out
-        if UNFINISHED.search(caller):
+        nonlocal hearing_out, letter_was_cut
+        # A word or two just after cutting in is the start of something: "Wish." ... "So is that..."
+        only_begun = just_cut_in and len(caller.split()) <= 4 and not WHOLE.search(caller)
+        if UNFINISHED.search(caller) or only_begun:
             hearing_out = True
             await asyncio.sleep(HEAR_OUT)
         hearing_out = False
+        cut = letter_was_cut = call.letter_cut
+        call.letter_cut = False
         lines = by_code(call, brain, caller)
+        if lines is None and only_begun and not call.letter_due:
+            lines = call.say([LISTENING])
+        elif lines and cut and not call.finished and not call.letter_due and lines[-1].endswith("?") and "letter" not in lines[-1]:
+            lines, call.offered_letter = call.say([*lines[:-1], BACK_TO_LETTER]), True
+        if call.voicemail and feed:
+            feed.status("ended", VOICEMAIL_NOTE)
         if early and lines is not None:
             early.stop()
         if lines is None and not brain.ready:
@@ -274,9 +291,16 @@ async def relay(ws: WebSocket) -> None:
                 await send({"type": "end"})
             return
         call.saying = []
-        async for line in brain.answer(caller, early):
+        go_back = cut and not call.letter_due
+        async for line in brain.answer(caller, early, just_cut_in):
+            if go_back and line.endswith("?"):
+                continue  # one question at a time, and theirs was the letter
             call.saying.append(line)
             await send({"type": "text", "token": line + " ", "last": False})
+        if go_back and not any(re.search(r"\bgoodbye\b", line, re.I) for line in call.saying):
+            call.saying.append(BACK_TO_LETTER)
+            call.offered_letter = True
+            await send({"type": "text", "token": BACK_TO_LETTER + " ", "last": False})
         leaving = any(re.search(r"\bgoodbye\b", line, re.I) for line in call.saying)
         await send({"type": "text", "token": "", "last": True})
         if leaving:  # once it has said goodbye it says nothing more
@@ -313,6 +337,8 @@ async def relay(ws: WebSocket) -> None:
                 continue
             elif kind == "info" and message.get("name") == "agentSpeaking":
                 quiet_since = time.monotonic() if message.get("value") == "off" else None
+                if message.get("value") == "off" and speaking and speaking.done():
+                    just_cut_in = False  # an interrupt, if there was one, comes after this and sets it again
             elif kind == "info" and message.get("name") == "tokensPlayed":
                 if feed:
                     feed.spoken(message.get("value", ""))
@@ -325,25 +351,29 @@ async def relay(ws: WebSocket) -> None:
             if kind == "info" and message.get("name") == "agentSpeaking" and message.get("value") == "on":
                 begun = True
             if kind == "prompt" and not message.get("last", True):
-                if plain(message.get("voicePrompt", "")) != so_far:  # a new word: what was begun no longer fits
+                words = plain(message.get("voicePrompt", ""))
+                if words != so_far and not (words and plain(last_said).endswith(words)):  # a new word: what was begun no longer fits
                     drop_draft()
                     so_far = plain(message.get("voicePrompt", ""))
-                    if hearing_out and speaking:  # here is the rest of it
+                    if speaking and not speaking.done() and not begun:  # they are still talking, so it says nothing yet
                         speaking.cancel()
                         hearing_out = False
                     thinking = asyncio.create_task(think_ahead(message.get("voicePrompt", "")))
             elif kind == "interrupt":
                 drop_draft()
-                so_far = ""
+                so_far, just_cut_in = "", True
                 if speaking and not speaking.done():
                     speaking.cancel()
                 heard = message.get("utteranceUntilInterrupt", "")
                 if len(heard.split()) >= 4 and heard.strip(" .") not in {line.strip(".") for line in SMALL_TALK}:
                     brain.cut_off(heard)
+                    reading = [s for s in call.saying if brain.letter and s in brain.letter]
+                    call.letter_cut = bool(reading) and plain(reading[-1]) not in plain(heard)
                 else:  # talked over in its first word or two: they hadn't finished, so the two halves are one turn
                     heard = ""
                     unfinished = last_said
                     brain.unsaid()
+                    call.letter_cut = call.letter_cut or letter_was_cut
                 call.interrupted(heard)
             elif kind in ("prompt", "dtmf"):
                 caller = "say that again" if kind == "dtmf" else message.get("voicePrompt", "")
@@ -352,6 +382,7 @@ async def relay(ws: WebSocket) -> None:
                 if speaking and not begun and not unfinished:  # still finishing: the reply had not been heard yet
                     unfinished = last_said
                     brain.unsaid()
+                    call.letter_cut = call.letter_cut or letter_was_cut
                 begun = False
                 brain.heard("user", caller)
                 last_said, unfinished = f"{unfinished} {caller}".strip(), ""

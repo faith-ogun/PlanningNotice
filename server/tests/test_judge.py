@@ -194,7 +194,7 @@ def test_no_answer_is_shown_on_the_page(page, twilio):
     query = f"/status?watch={got['watch']}"
     assert page.post(query, data=form).status_code == 403  # not signed by Twilio
     assert page.post(query, data=form, headers=sign(f"{URL}{query}", form)).status_code == 204
-    assert watched(page, got)["events"][-1]["note"] == "Nobody picked up."
+    assert watched(page, got)["events"][-1]["note"].startswith("Nobody picked up. If your phone is on Do Not Disturb")
 
 
 def test_a_guessed_watch_link_shows_nothing(page):
@@ -290,3 +290,13 @@ def test_two_pages_never_share_numbers(page, twilio, monkeypatch):
 def test_the_line_asks_for_the_numbers_when_someone_rings_in(page, twilio):
     said = voice(page, {"CallSid": "CA1", "Direction": "inbound", "From": PHONE}).text
     assert "key in the four numbers" in said and 'name="dialled"' in said
+
+
+def test_a_voicemail_is_hung_up_on_and_explained(page, twilio):
+    """Faith's phone was on Do Not Disturb, so her voicemail answered and the page said "You picked up"."""
+    got = ring(page).json()
+    with page.websocket_connect("/relay", headers=sign("wss://calls.test/relay", {})) as ws:
+        ws.send_text(json.dumps({"type": "setup", "callSid": "CA1", "customParameters": {"watch": got["watch"], "hello": "Hello."}}))
+        ws.send_text(json.dumps({"type": "prompt", "voicePrompt": "The person you are calling is not available. Please leave a message after the tone.", "last": True}))
+        assert json.loads(ws.receive_text())["type"] == "end"  # and not a word said to it
+    assert "Do Not Disturb" in watched(page, got)["events"][-1]["note"]

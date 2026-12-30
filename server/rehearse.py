@@ -46,6 +46,9 @@ SCENES = {
                "Yes please.", "Put in that there's no footpath. People walk along it.", "That's grand.", "Bye now."],
     "slow speaker": ["Ah. [[slnc 900]] Yes. [[slnc 800]] Go on.", "I'd be worried [[slnc 1100]] about the [[slnc 900]] lorries.", "Yes. Do that.", "Lovely. Goodbye."],
     "quick": ["Go on so.", "Who decides it in the end?", "There's going to be noise at night. What do I do about that?", "Yes please.", "Thanks a million. Goodbye."],
+    "talks over": [  # Faith's first call from the live page, 30 Dec 2026
+        "Yeah. Go ahead.", "Wait. Like, right behind my house. I'm worried about the noise, and it devaluing the house.", "Yes. Please do.",
+        (4, 4.2, "Wish. [[slnc 900]] So is that [[slnc 1100]] is that right behind my house?"), "Yeah.", "I think that's fine.", "No. That's everything. Goodbye."],
     "unfinished": ["Go on so.", "I'm afraid of the [[slnc 700]] dust.", "Yes please.", "Goodbye."],
     "leave me be": ["Not today, thank you. I'm not interested."],
 }
