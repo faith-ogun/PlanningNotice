@@ -7,9 +7,13 @@ import os
 import pathlib
 import time
 
-# Euro per token, from Google's Cloud Billing Catalog, read 2 Dec 2026. Models without a line here are
-# charged at the dearest price, so the cap can only stop too early, never too late.
-PRICES = {"gemini-4-hydrogen": {"input": 1.365e-6, "cached": 0.068e-6, "output": 6.829e-6}}
+# Euro per token. Hydrogen: Google's Cloud Billing Catalog, read 2 Dec 2026. 3.7 Flash: Google's pricing page, read
+# 30 Dec 2026, its price outside the global endpoint from 1 Jan 2027 (half that until then), at the same euro rate.
+# Models without a line here are charged at the dearest price, so the cap can only stop too early, never too late.
+PRICES = {
+    "gemini-4-hydrogen": {"input": 1.365e-6, "cached": 0.068e-6, "output": 6.829e-6},
+    "gemini-3.7-flash": {"input": 1.502e-6, "cached": 0.151e-6, "output": 7.508e-6},
+}
 DEAREST = {"input": 2.731e-6, "cached": 0.136e-6, "output": 13.658e-6}
 FILE = pathlib.Path(__file__).resolve().parent / "logs" / "spend.jsonl"
 
@@ -24,7 +28,7 @@ def cost(model: str, usage: dict) -> float:
 
 class Meter:
     def __init__(self) -> None:
-        self.call_cap = float(os.environ.get("MAX_EUR_PER_CALL", "0.10"))
+        self.call_cap = float(os.environ.get("MAX_EUR_PER_CALL", "0.20"))
         self.day_cap = float(os.environ.get("MAX_EUR_PER_DAY", "1.00"))
         self.spent = 0.0
         self.calls = 0

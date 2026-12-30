@@ -20,6 +20,8 @@ WORRIES = [
     (r"\b(flood\w*|drain\w*|(the|our|my) (water|well|stream|river))\b", "the water", "I am worried about water and drainage. I ask the council to look at this closely."),
     (r"\b(view|look of it|eyesore|ugly)\b", "how it would look", "I am worried about how it would look from local homes. I ask the council to consider this."),
 ]
+NO_ANSWER = "I can't answer that one right now, and I won't guess."
+OFFER = "Will I put that in a letter to the council for you?"
 YES = re.compile(r"\b(yes|yeah|yep|ya|please|do|sure|ok|okay|go on|go ahead|work away|grand|i d like that|put that|write that)\b")
 NO = re.compile(r"\b(no|nope|don t|not)\b")
 
@@ -28,9 +30,35 @@ def plain(text: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
 
 
+# Said about something they don't mind, or are glad of: never to be written down as a worry.
+NOT_WORRIED = re.compile(
+    r"\b(not|n t|don t|no|never) (really |that |too |at all )?(be )?(worried|bothered|afraid|concerned|mind|problem)\b|\b(don t|wouldn t) mind\b"
+    r"|\b(i|we|i d|we d) (really |do |quite |actually )?(like|love|support|welcome) (it|the|this|them|wind)\b|\bin favou?r\b|\bgood idea\b"
+)
+
+
 def worries_in(text: str) -> list[int]:
     said = plain(text)
+    if NOT_WORRIED.search(said):
+        return []
     return [i for i, (pattern, _, _) in enumerate(WORRIES) if re.search(pattern, said)]
+
+
+def topics(text: str) -> set[int]:
+    """Every subject on the list that the text touches, worried or not."""
+    said = plain(text)
+    return {i for i, (pattern, _, _) in enumerate(WORRIES) if re.search(pattern, said)}
+
+
+LORRIES, FOOTPATH = 1, 2  # a traffic plan is a fair request for either
+
+
+def not_theirs(sentence: str, said: str) -> bool:
+    """A worry in the letter that the caller never spoke of. On 30 Dec 2026 'I'm afraid of the' became 'dust'."""
+    theirs = topics(said)
+    if theirs & {LORRIES, FOOTPATH}:
+        theirs.add(LORRIES)
+    return bool(topics(sentence) - theirs)
 
 
 def joined(parts: list[str]) -> str:
@@ -50,18 +78,25 @@ class Backup:
     def letter(self) -> str:
         return " ".join(WORRIES[i][2] for i in sorted(self.worries))
 
-    def reply(self, caller: str, has_letter: bool) -> tuple[str, list[str]]:
-        """('letter', [the letter]) or ('lines', what to say)."""
+    def reply(self, caller: str, has_letter: bool, letter_due: bool = False) -> tuple[str, list[str]]:
+        """('letter', [the letter]) or ('lines', what to say). A letter is due when they have just said yes to one."""
         said, new = plain(caller), worries_in(caller)
         asked = re.search(r"\b(put|write|include|add|tell)\b.*\b(letter|that|it|them|council)\b", said)
         agreed = self.offered and YES.search(said) and not re.match(r"(no|nope|not)\b", said)
-        if self.worries and (asked or agreed or has_letter and new):
+        if self.worries and (asked or agreed or letter_due and not has_letter or has_letter and new):
             self.offered = False
             return "letter", [self.letter()]
         if new:
             self.offered = True
-            return "lines", [f"I've noted {joined([WORRIES[i][1] for i in new])}.", "Will I put that in a letter to the council for you?"]
+            unknown = [NO_ANSWER] if "?" in caller else []
+            return "lines", [*unknown, f"I've noted {joined([WORRIES[i][1] for i in new])}.", OFFER]
+        if letter_due and not has_letter:
+            return "lines", ["Tell me what you'd like it to say, in your own words, and I'll put it down."]
+        if letter_due:
+            return "lines", ["I didn't manage that change just now, so your letter is as it was.", "Would you tell me the change again?"]
+        if "?" in caller:
+            return "lines", [NO_ANSWER, "Is there anything else you'd like to ask me?"]
         if has_letter:
             return "lines", ["Your letter is safe with me.", "Would you change anything in it?"]
         self.offered = bool(self.worries)
-        return "lines", ["I'm not certain about that one, so I won't guess.", "Is there anything about it you'd like the council to know?"]
+        return "lines", ["I didn't quite get that.", "Is there anything about it you'd like the council to know?"]

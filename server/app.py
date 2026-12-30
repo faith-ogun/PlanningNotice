@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import os
 import pathlib
@@ -16,7 +17,8 @@ from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from twilio.request_validator import RequestValidator
 
 import register
-from brain import Brain
+from backup import plain
+from brain import CHANGING, HOLDING, WRITING, Brain, Draft, by_code
 from conversation import Call, greeting
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -27,6 +29,13 @@ COUNCIL = os.environ.get("DEMO_COUNCIL", "Roscommon County Council")
 NUMBER = os.environ.get("DEMO_NUMBER", "2660613")
 CODE_WORD = os.environ.get("DEMO_CODE_WORD", "heather")
 HOME = tuple(float(x) for x in os.environ.get("DEMO_HOME", "53.584,-8.152").split(","))  # a made-up resident's map point
+
+SETTLED_AFTER = 0.5  # seconds without a new word before the answer is begun; new words come about every 0.25
+FINISHED_AFTER = 0.25  # the same when the words end in a full stop or a question mark
+DRAFTS_PER_TURN = 3
+HEAR_OUT = 1.2  # seconds to wait for the rest when a sentence stops on a word that can't end one: "I'm afraid of the"
+UNFINISHED = re.compile(r"\b(the|an?|of|and|my|our|his|her|their|to|about|with|for|from|because|but|or|if|is|are|was|i'm|i'd|it's)[\s,]*$", re.I)
+SMALL_TALK = [*HOLDING, WRITING, CHANGING]  # said to fill a gap, so hearing one is not hearing an answer
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -65,6 +74,7 @@ async def voice(request: Request) -> Response:
         "speechTimeout": "1200",  # the default, 2000, left 2.2 s of silence after half of all turns (30 Dec 2026)
         "turnMinSilence": "600",  # the default, 300, cut a caller off at "I'm afraid of the" (26 Dec 2026)
         "events": "speaker-events tokens-played",
+        "partialPrompts": "true",  # the words so far, so the answer can be begun early
     }
     if os.environ.get("REHEARSAL"):  # test calls may try other settings; never set for real ones
         attributes.update({k: v for k, v in form.items() if k in ("interruptSensitivity", "echoPromptFiltering", "ignoreBackchannel", "turnMinSilence", "speechTimeout")})
@@ -105,13 +115,47 @@ async def relay(ws: WebSocket) -> None:
     speaking: asyncio.Task | None = None
     last_said = unfinished = ""
     begun = True  # whether the caller has heard any of the latest reply
+    thinking: asyncio.Task | None = None  # waiting for the words to settle
+    draft: Draft | None = None
+    drafts, so_far = 0, ""
+    hearing_out = False
 
     async def send(message: dict) -> None:
         log("out", message)
         await ws.send_text(json.dumps(message))
 
-    async def speak(caller: str) -> None:
-        lines = call.reply(caller)
+    async def think_ahead(words: str) -> None:
+        """Begin the AI's answer on the words so far. Nothing is said until Twilio says the caller has finished."""
+        nonlocal draft, drafts
+        await asyncio.sleep(FINISHED_AFTER if re.search(r"[.?!]\s*$", words) else SETTLED_AFTER)
+        still_finishing = speaking and not begun and not unfinished
+        whole = f"{last_said if still_finishing else unfinished} {words}".strip()
+        twin = brain.twin()
+        if still_finishing:
+            twin.unsaid()
+        twin.heard("user", words)
+        if drafts >= DRAFTS_PER_TURN or not brain.ready or by_code(copy.deepcopy(call), twin, whole) is not None:
+            return  # the code will answer this one, and needs no time to think
+        drafts += 1
+        draft = Draft(twin)
+
+    def drop_draft() -> None:
+        nonlocal draft, thinking
+        if thinking:
+            thinking.cancel()
+        if draft:
+            draft.stop()
+        thinking = draft = None
+
+    async def speak(caller: str, early: Draft | None) -> None:
+        nonlocal hearing_out
+        if UNFINISHED.search(caller):
+            hearing_out = True
+            await asyncio.sleep(HEAR_OUT)
+        hearing_out = False
+        lines = by_code(call, brain, caller)
+        if early and lines is not None:
+            early.stop()
         if lines is None and not brain.ready:
             lines = call.say(["I don't have an answer to that.", *call.catch_up()])
         if lines is not None:
@@ -122,7 +166,7 @@ async def relay(ws: WebSocket) -> None:
                 await send({"type": "end"})
             return
         call.saying = []
-        async for line in brain.answer(caller):
+        async for line in brain.answer(caller, early):
             call.saying.append(line)
             await send({"type": "text", "token": line + " ", "last": False})
         leaving = any(re.search(r"\bgoodbye\b", line, re.I) for line in call.saying)
@@ -130,7 +174,7 @@ async def relay(ws: WebSocket) -> None:
         if leaving:  # once it has said goodbye it says nothing more
             await send({"type": "end"})
         brain.heard("model", " ".join(call.saying))
-        log("ai", {"type": "spend", "eur": round(brain.meter.spent, 6), "calls": brain.meter.calls, "held": brain.held + 1, "backed_up": brain.backed_up})
+        log("ai", {"type": "spend", "eur": round(brain.meter.spent, 6), "calls": brain.meter.calls, "held": brain.held + 1, "backed_up": brain.backed_up, "early": bool(early)})
 
     warming = asyncio.create_task(brain.warm_up()) if brain.ready else None
     try:
@@ -140,17 +184,28 @@ async def relay(ws: WebSocket) -> None:
             kind = message.get("type")
             if kind == "info" and message.get("name") == "agentSpeaking" and message.get("value") == "on":
                 begun = True
-            if kind == "interrupt":
+            if kind == "prompt" and not message.get("last", True):
+                if plain(message.get("voicePrompt", "")) != so_far:  # a new word: what was begun no longer fits
+                    drop_draft()
+                    so_far = plain(message.get("voicePrompt", ""))
+                    if hearing_out and speaking:  # here is the rest of it
+                        speaking.cancel()
+                        hearing_out = False
+                    thinking = asyncio.create_task(think_ahead(message.get("voicePrompt", "")))
+            elif kind == "interrupt":
+                drop_draft()
+                so_far = ""
                 if speaking and not speaking.done():
                     speaking.cancel()
                 heard = message.get("utteranceUntilInterrupt", "")
-                if heard.strip():
+                if len(heard.split()) >= 4 and heard.strip(" .") not in {line.strip(".") for line in SMALL_TALK}:
                     brain.cut_off(heard)
-                else:  # they hadn't finished: nothing was said yet, so the two halves are one turn
+                else:  # talked over in its first word or two: they hadn't finished, so the two halves are one turn
+                    heard = ""
                     unfinished = last_said
                     brain.unsaid()
                 call.interrupted(heard)
-            elif (kind == "prompt" and message.get("last", True)) or kind == "dtmf":
+            elif kind in ("prompt", "dtmf"):
                 caller = "say that again" if kind == "dtmf" else message.get("voicePrompt", "")
                 if speaking and not speaking.done():
                     speaking.cancel()
@@ -161,10 +216,16 @@ async def relay(ws: WebSocket) -> None:
                 brain.heard("user", caller)
                 last_said, unfinished = f"{unfinished} {caller}".strip(), ""
                 caller = last_said
-                speaking = asyncio.create_task(speak(caller))
+                early = draft if draft and draft.fits(brain) else None
+                if early:
+                    draft = None  # it is in use now
+                drop_draft()
+                drafts, so_far = 0, ""
+                speaking = asyncio.create_task(speak(caller, early))
     except WebSocketDisconnect:
         log("in", {"type": "closed"})
     finally:
+        drop_draft()
         for task in (speaking, warming):
             if task and not task.done():
                 task.cancel()

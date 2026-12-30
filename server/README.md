@@ -2,16 +2,17 @@
 
 Twilio rings the resident. ConversationRelay hears and speaks. This server decides what is said.
 
-Fixed code answers what must never be wrong: the fee, the closing date, card details, who is calling. An AI model (Gemini on Vertex AI) answers open questions and writes the letter. The code checks every sentence the model writes before it is spoken:
+Fixed code answers what must never be wrong (the fee, the closing date, card details, who is calling) and what must never be slow: taking a worry down and offering to write to the council. AI models (Gemini on Vertex AI) answer open questions and write the letter. The code checks every sentence the model writes before it is spoken:
 
 - **Numbers** must be on the council's record with the same unit, in figures or in words. Otherwise the line says it won't guess.
 - **Reassurances** nobody can stand over ("you won't hear it") are not spoken.
 - **Health details** are kept out of the letter, because the council's form does not allow them and says the letter would be invalid.
 - **Nobody is made to object.** The letter only objects if the caller said so.
+- **Nothing is guessed.** A worry the caller never spoke of is taken out of the letter.
 
-The caller is never left in silence. If the model is slow, a second request runs beside the first, a short holding line plays after 1.2 seconds, and after 3 seconds the code answers by itself (`backup.py`), letter included.
+The caller is not left in silence. The AI begins its answer on the words so far, while Twilio is still making sure the caller has finished, and that answer is used only if not one word changes. If a model is slow, a different one races it; after 0.9 seconds a short holding line plays, and after 2.4 the code answers by itself (`backup.py`), letter included.
 
-On the phone, it keeps track of which facts the caller heard before they cut in, joins the two halves of a sentence they were still finishing, and ignores its own echo on speaker. Every AI call is counted in euro, with a cap for each phone call and for the day.
+On the phone, it keeps track of which facts the caller heard before they cut in, joins the two halves of a sentence they were still finishing, waits a little longer when a sentence stops on a word like "the", and ignores its own echo on speaker. Every AI call is counted in euro, with a cap for each phone call and for the day.
 
 ## Run it
 
@@ -29,7 +30,7 @@ python3 server/ring.py +14155550123   # rings another number instead
 
 ### Rehearse with a recorded caller
 
-`rehearse.py` rings the line with nobody on the phone. A hidden Chrome plays recorded lines through Twilio's browser calling, takes turns, cuts in, pauses mid-sentence and can add speakerphone echo. It prints what each side said and the silence the caller really heard, measured in the recording. It costs about $0.074 a minute and stops at $2 in total. The recorded voice is the Mac's own, so it runs on a Mac.
+`rehearse.py` rings the line with nobody on the phone. A hidden Chrome plays recorded lines through Twilio's browser calling, takes turns, cuts in, pauses mid-sentence and can add speakerphone echo. It prints what each side said and the silence the caller really heard, measured in the recording. It costs about $0.074 a minute and will not start a run that could take the total past `--max-usd`. The recorded voice is the Mac's own, so it runs on a Mac.
 
 ```bash
 npm --prefix server/rehearsal install

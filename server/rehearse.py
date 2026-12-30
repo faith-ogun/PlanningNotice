@@ -45,6 +45,8 @@ SCENES = {
     "letter": ["Go on so.", "The noise off it at night, for one thing. And lorries coming down that narrow road. Sure it'll take the value off the house too.",
                "Yes please.", "Put in that there's no footpath. People walk along it.", "That's grand.", "Bye now."],
     "slow speaker": ["Ah. [[slnc 900]] Yes. [[slnc 800]] Go on.", "I'd be worried [[slnc 1100]] about the [[slnc 900]] lorries.", "Yes. Do that.", "Lovely. Goodbye."],
+    "quick": ["Go on so.", "Who decides it in the end?", "There's going to be noise at night. What do I do about that?", "Yes please.", "Thanks a million. Goodbye."],
+    "unfinished": ["Go on so.", "I'm afraid of the [[slnc 700]] dust.", "Yes please.", "Goodbye."],
     "leave me be": ["Not today, thank you. I'm not interested."],
 }
 
@@ -116,7 +118,7 @@ def report(name: str, r: dict) -> None:
     asked = None
     for e in map(json.loads, r["log"].read_text().splitlines()):
         kind = e["type"]
-        if kind == "prompt":
+        if kind == "prompt" and e.get("last", True):
             print(f"{e['t']:6.1f} CALLER {e['voicePrompt']}")
         elif kind == "text" and e["token"].strip():
             print(f"{e['t']:6.1f} LINE   {e['token'].strip()}")
@@ -137,7 +139,7 @@ def main() -> None:
     options.add_argument("--voice", default="Moira")
     options.add_argument("--echo", type=float, default=0.12)
     options.add_argument("--noise", type=float, default=0.004)
-    options.add_argument("--max-usd", type=float, default=2.0)
+    options.add_argument("--max-usd", type=float, default=2.78)  # in total, over every run so far
     args = options.parse_args()
     load_dotenv(HERE / ".env")
     keys.load()

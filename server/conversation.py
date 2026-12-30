@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from backup import NO, YES, worries_in
+from backup import NO, OFFER, WORRIES, YES, joined, worries_in
 from register import Application, spoken_digits, unsupported_numbers
 
 
@@ -48,6 +48,8 @@ class Call:
     cut_after: str = ""  # the words that had been spoken by then
     asked_to_go: bool = False
     offered_rest: bool = False
+    has_letter: bool = False  # these two are kept up to date by brain.by_code
+    letter_due: bool = False  # they have just said yes to a letter, or asked for a change to it
     finished: bool = False
 
     def say(self, lines: list[str]) -> list[str]:
@@ -83,11 +85,11 @@ class Call:
 
     def without_echo(self, caller: str) -> str:
         """Drop a sentence that is the line's own voice coming back: 'Wind turbine plans near you.'"""
-        spoken = set(self.cut_after.split())
+        spoken = {w[:4] for w in self.cut_after.split()}  # 'plans' for 'planned'
         kept = []
         for sentence in re.findall(r"[^.?!]+[.?!]*", caller):
             its = words(sentence).split()
-            echo = len(its) >= 3 and "?" not in sentence and sum(w in spoken for w in its) >= 0.75 * len(its)
+            echo = len(its) >= (5 if "?" in sentence else 3) and sum(w[:4] in spoken for w in its) >= 0.75 * len(its)
             if not echo:
                 kept.append(sentence.strip())
         return " ".join(kept) or caller
@@ -120,6 +122,9 @@ class Call:
             return self.say(["No bother at all. Mind yourself. Goodbye."])
         if re.search(r"(\d[ -]?){12,}", caller) or has("card number", "credit card", "visa", "mastercard"):
             return self.say(["Keep your card safe, you won't need it with me. Any fee is paid to the council, on their own page."])
+        if self.letter_due:  # before the rest of the news: "Yes. Do that." is a yes to the letter
+            self.offered_rest = False
+            return None
         if self.told and self.unheard and not self.offered_rest and YES.search(said) and "?" not in caller and len(said.split()) <= 6 and not worries_in(caller):
             self.offered_rest = True  # cut in, then "go on": they want the rest of the news
         if self.offered_rest:
@@ -133,8 +138,23 @@ class Call:
         if has("say that again", "repeat that", "repeat it", "pardon", "tell me again"):
             self.unheard = []
             return self.say(news(self.app))
+        if re.match(r"(ah |oh |well )*(that s |that is )?(thanks|thank you|lovely|grand|perfect|great|brilliant)\b", said) and len(said.split()) <= 6 and "?" not in caller and not worries_in(caller) and not has("yes", "but", "and", "put", "write", "do"):
+            return self.say(["That's your letter done, so." if self.has_letter else "You're welcome.", "Is there anything else you'd like to ask me?"])
+        if worry := self.worry(caller, said):
+            return self.say(worry)
         answer = self.known_answer(said, question="?" in caller)
         return self.say(answer + self.catch_up()) if answer else None
+
+    def worry(self, caller: str, said: str) -> list[str]:
+        """The heart of the call, so it never waits for the AI: a worry is taken down and a letter is offered."""
+        their = joined([WORRIES[i][1] for i in worries_in(caller)]) if worries_in(caller) else ""
+        if not their or self.has_letter or re.search(r"\b(put|write|include|add|tell)\b", said):
+            return []
+        if re.search(r"\bwhat (do|can|should|will) (i|we) do\b|\bwho (do|would|can|should) (i|we) (complain|talk|write|go)\b", said):
+            return [f"You can write to the council about {their}.", OFFER]
+        if "?" in caller or re.match(r"(how|will|would|does|do|is|are|can|could|what|when|where|why|who)\b", said):
+            return []  # a question about it is for the AI
+        return [f"I hear you about {their}.", OFFER]
 
     def known_answer(self, said: str, question: bool) -> list[str]:
         """Questions the code answers by itself: instant, and never left to the AI model."""
@@ -154,6 +174,16 @@ class Call:
             return ["There's no closing date on the council's record yet, so I won't guess one."]
         if asks(r"\b(cost|costs|charge|fee)\b|\bhow much\b.*\b(it|this|letter)\b|\bdo i (have to )?pay\b") and not asks(r"\b(house|home|value|worth)\b"):
             return ["Not with me. The council charges twenty euro to take a letter in, and that's paid on their own page."]
+        if asks(r"\bwho (do|would|can|should) (i|we) (complain|talk|write|go)\b"):
+            return [f"You'd write to {app.council}, and I can help you with that."]
+        if asks(r"\bif (i|we) (say no|object|don t want|refuse)\b|\b(way|how) (to|do i|can i|would i) stop (it|this|them)\b|\bcan (i|we) stop (it|this|them)\b"):
+            return ["You can't refuse it yourself, but the council has to consider what you write before it decides."]
+        if asks(r"\bwhen (will|would|do|are|is) (they|it|the work|the building)\b.*\b(start|begin|build|building)\b") and not re.search(r"commenc|start|begin", app.description, re.I):
+            return ["The council's record doesn't say when they'd start, so I won't guess."]
+        if asks(r"\bnatura\b") and asks(r"\b(what|mean|means|explain)\b"):
+            return ["That's a report on how the plan might affect protected nature sites."]
+        if asks(r"\bwho (decides|makes the decision|has the (final |last )?say)\b"):
+            return [f"{app.council} decides it, and it has to consider the letters people send in."]
         if asks(r"\bwho (is|are) (this|you|calling)\b|\bwho s (this|calling)\b|\bare you (a )?(real|robot|person|human|machine|the council)\b|\bis this (a )?(scam|real)\b"):
             return ["I'm Planning Notice, an automated line. I'm not the council. I read you what's on their record."]
         return []

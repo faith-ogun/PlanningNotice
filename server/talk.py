@@ -18,7 +18,7 @@ load_dotenv(pathlib.Path(__file__).resolve().parent / ".env")
 
 import app as server  # noqa: E402  (settings must load first)
 import register  # noqa: E402
-from brain import MODEL, Brain  # noqa: E402
+from brain import MODELS, Brain, by_code  # noqa: E402
 from conversation import Call, greeting  # noqa: E402
 
 
@@ -37,7 +37,7 @@ async def main() -> None:
         if len(sys.argv) > 1:
             print(f"YOU    {said}")
         brain.heard("user", said)
-        start, first, lines = time.perf_counter(), None, call.reply(said)
+        start, first, lines = time.perf_counter(), None, by_code(call, brain, said)
         who = "code" if lines is not None else "AI"
         if lines is None:
             lines = []
@@ -46,7 +46,7 @@ async def main() -> None:
                 lines.append(line)
         brain.heard("model", " ".join(lines))
         print(f"LINE   {' '.join(lines)}   [{who}{f', {first:.2f} s' if first else ''}]")
-    print(f"\n{MODEL}: {brain.meter.calls} AI calls, EUR {brain.meter.spent:.5f}")
+    print(f"\n{' then '.join(m for m, _ in MODELS)}: {brain.meter.calls} AI calls, EUR {brain.meter.spent:.5f}")
     await brain.http.aclose()
 
 

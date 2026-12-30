@@ -1,5 +1,7 @@
+import asyncio
 import json
 import pathlib
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -219,3 +221,188 @@ def test_go_on_after_cutting_in_gets_the_rest_of_the_news():
     call.interrupted("There's a wind turbine planned near you")
     rest = " ".join(call.reply("Go on. Wind turbine plans near you."))
     assert "169 metres" in rest and "entrance" in rest
+
+
+@pytest.fixture
+def thinking(monkeypatch):
+    """A model that takes 0.3 s and says back the last thing it was told."""
+    asked = []
+
+    async def stream(self, which=0):
+        asked.append(self.history[-1]["parts"][0]["text"])
+        await asyncio.sleep(0.3)
+        yield "text", f"You said: {asked[-1]} "
+
+    async def warm_up(self):
+        pass
+
+    monkeypatch.setattr(server.Brain, "stream", stream)
+    monkeypatch.setattr(server.Brain, "warm_up", warm_up)
+    monkeypatch.setattr(server.Brain, "ready", property(lambda self: True))
+    return asked
+
+
+def says(ws, words, last=True):
+    ws.send_text(json.dumps({"type": "prompt", "voicePrompt": words, "last": last}))
+
+
+def hears(ws) -> tuple[float, str]:
+    """The next whole reply, and how long its first words took."""
+    start, first, text = time.monotonic(), None, ""
+    while True:
+        message = json.loads(ws.receive_text())
+        if message["type"] == "text":
+            first = first or time.monotonic() - start
+            text += message["token"]
+            if message["last"]:
+                return first, text.strip()
+
+
+def told_the_news(ws):
+    says(ws, "Yep.")
+    hears(ws)
+    ws.send_text(json.dumps({"type": "info", "name": "agentSpeaking", "value": "on"}))
+
+
+def test_the_answer_is_begun_while_the_caller_finishes(client, thinking):
+    with client.websocket_connect("/relay", headers=sign("wss://calls.test/relay", {})) as ws:
+        told_the_news(ws)
+        says(ws, "when would they finish", last=False)
+        time.sleep(0.8)
+        says(ws, "When would they finish?")
+        first, text = hears(ws)
+    assert first < 0.1 and text == "You said: when would they finish" and len(thinking) == 1
+
+
+@pytest.mark.parametrize("so_far, final", [("when would they", "When would they finish?"), ("I would", "I would not."), ("tell them yes", "Tell them yes, but leave my name out.")])
+def test_one_more_word_and_the_early_answer_is_never_heard(client, thinking, so_far, final):
+    with client.websocket_connect("/relay", headers=sign("wss://calls.test/relay", {})) as ws:
+        told_the_news(ws)
+        says(ws, so_far, last=False)
+        time.sleep(0.6)
+        says(ws, final)
+        assert hears(ws)[1].endswith(f"You said: {final}")
+
+
+def test_what_the_code_answers_costs_no_thinking(client, thinking):
+    with client.websocket_connect("/relay", headers=sign("wss://calls.test/relay", {})) as ws:
+        told_the_news(ws)
+        says(ws, "how much does it cost", last=False)
+        time.sleep(0.3)
+        says(ws, "How much does it cost?")
+        assert "twenty euro" in hears(ws)[1]
+    assert thinking == []
+
+
+def test_a_caller_who_keeps_pausing_does_not_run_up_a_bill(client, thinking):
+    with client.websocket_connect("/relay", headers=sign("wss://calls.test/relay", {})) as ws:
+        told_the_news(ws)
+        words = "well I was wondering about the way they"
+        for n in range(2, 8):
+            says(ws, " ".join(words.split()[:n]), last=False)
+            time.sleep(0.25)
+        says(ws, words)
+        hears(ws)
+    assert len(thinking) <= server.DRAFTS_PER_TURN + 1
+
+
+def test_two_halves_are_one_turn_even_when_begun_early(client, thinking):
+    with client.websocket_connect("/relay", headers=sign("wss://calls.test/relay", {})) as ws:
+        told_the_news(ws)
+        says(ws, "When would they")
+        time.sleep(0.05)
+        says(ws, "finish", last=False)
+        time.sleep(0.6)
+        says(ws, "finish?")
+        text = hears(ws)[1]
+        while not text.endswith("finish"):  # the reply to the first half, stopped by the second
+            text = hears(ws)[1]
+    assert text.endswith("You said: When would they finish")
+
+
+def test_the_longest_question_of_the_pilot_still_gets_a_head_start(client, thinking):
+    """30 Dec 2026: every new word began an answer, so none was left for the finished question."""
+    with client.websocket_connect("/relay", headers=sign("wss://calls.test/relay", {})) as ws:
+        told_the_news(ws)
+        words = "people going up there at night. Would they have lights?".split()
+        for n in range(2, len(words) + 1):
+            says(ws, " ".join(words[:n]), last=False)
+            time.sleep(0.05)
+        time.sleep(0.7)
+        says(ws, " ".join(words))
+        first, _ = hears(ws)
+    assert first < 0.1 and len(thinking) == 1
+
+
+@pytest.mark.parametrize("heard", ["", "You said", "Let me see now."])
+def test_talked_over_in_its_first_words_means_they_had_not_finished(client, thinking, heard):
+    """'I'm afraid of the' ... 'dust.': the line had said two words by then (30 Dec 2026)."""
+    with client.websocket_connect("/relay", headers=sign("wss://calls.test/relay", {})) as ws:
+        told_the_news(ws)
+        says(ws, "When would they")
+        hears(ws)
+        ws.send_text(json.dumps({"type": "info", "name": "agentSpeaking", "value": "on"}))
+        ws.send_text(json.dumps({"type": "interrupt", "utteranceUntilInterrupt": heard, "durationUntilInterruptMs": 300}))
+        says(ws, "finish it?")
+        assert hears(ws)[1].endswith("You said: When would they finish it?")
+
+
+@pytest.mark.parametrize("said, answer", [("That's lovely, thanks.", "You're welcome."), ("Thanks a million.", "You're welcome."), ("Who decides it in the end?", "Roscommon County Council decides it, and it has to consider the letters people send in.")])
+def test_small_things_are_answered_at_once(said, answer):
+    call = Call(APP)
+    call.reply("work away")
+    assert call.reply(said)[0] == answer
+
+
+@pytest.mark.parametrize("said", ["Lovely, but take out the bit about the road.", "Grand, and put in the dust as well.", "Great, is it far?"])
+def test_thanks_with_something_after_it_is_not_small(said):
+    call = Call(APP)
+    call.reply("work away")
+    assert "welcome" not in " ".join(call.reply(said) or [])
+
+
+def test_a_worry_in_two_halves_is_one_worry(client, thinking):
+    with client.websocket_connect("/relay", headers=sign("wss://calls.test/relay", {})) as ws:
+        told_the_news(ws)
+        says(ws, "I'd be worried about the noise and the")
+        assert "the noise." in hears(ws)[1]
+        ws.send_text(json.dumps({"type": "info", "name": "agentSpeaking", "value": "on"}))
+        ws.send_text(json.dumps({"type": "interrupt", "utteranceUntilInterrupt": "I hear", "durationUntilInterruptMs": 300}))
+        says(ws, "lorries.")
+        assert "the noise and the lorries." in hears(ws)[1]
+    assert thinking == []
+
+
+def test_go_on_with_an_echo_heard_as_a_question():
+    call = Call(APP)
+    call.reply("Yes.")
+    call.interrupted("There's a wind turbine planned near you")
+    assert "169 metres" in " ".join(call.reply("Go on. The wind turbine plans near you?"))
+
+
+def test_a_caller_who_repeats_it_as_a_question_is_still_heard():
+    call = Call(APP)
+    call.reply("Yes.")
+    call.interrupted("There's a wind turbine planned near you")
+    assert call.without_echo("A wind turbine planned near you?") == "A wind turbine planned near you?"
+
+
+def test_it_hears_out_a_sentence_that_stops_on_the(client, thinking):
+    """The word 'dust' came 0.7 s after 'I'm afraid of the', just as the line began to speak (30 Dec 2026)."""
+    with client.websocket_connect("/relay", headers=sign("wss://calls.test/relay", {})) as ws:
+        told_the_news(ws)
+        says(ws, "I'm afraid of the")
+        time.sleep(0.5)
+        says(ws, "dust", last=False)
+        time.sleep(1.2)  # still talking when the wait would have run out
+        says(ws, "dust.")
+        assert hears(ws)[1].startswith("I hear you about the dust.")
+
+
+def test_it_does_not_wait_for_ever(client, thinking, monkeypatch):
+    monkeypatch.setattr(server, "HEAR_OUT", 0.2)
+    with client.websocket_connect("/relay", headers=sign("wss://calls.test/relay", {})) as ws:
+        told_the_news(ws)
+        says(ws, "I'd be worried about the noise and the")
+        first, text = hears(ws)
+    assert 0.15 < first < 0.4 and "the noise" in text
