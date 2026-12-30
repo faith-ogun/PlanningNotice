@@ -30,7 +30,7 @@ python3 server/ring.py +14155550123   # rings another number instead
 
 ### The judges' page
 
-`#/judge` on the website gives anyone the call three ways: in the browser, on their own phone, or by ringing the line. The transcript, the facts with the field each came from, and the letter appear on the page as they are spoken (`feed.py`).
+`#/judge` on the website gives anyone the call three ways: in the browser, by ringing the line and keying in four digits from the page, or by being rung (not US or Canadian phones: Twilio lets only registered businesses ring those from abroad). The transcript, the facts with the field each came from, and the letter appear on the page as they are spoken (`feed.py`).
 
 Because the page is public, every way in goes through the limits in `judge.py`: a daily limit in dollars, 3 calls a day for a number, a balance it never goes below, a price check on each number before it rings, 4 minutes a call, and a goodbye when nobody speaks. The counts come from Twilio's own list of the day's calls, so a restart cannot reset them and no phone number is stored. Each call has its own code word, shown on the page and said in the first sentence.
 

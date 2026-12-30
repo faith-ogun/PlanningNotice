@@ -21,7 +21,7 @@ from twilio.jwt.access_token import AccessToken
 from twilio.jwt.access_token.grants import VoiceGrant
 from twilio.rest import Client
 
-from feed import FEEDS, open_feed
+from feed import FEEDS, give_pin, open_feed
 
 RELAY_PER_MIN = 0.07  # US dollars, ConversationRelay, read 26 Dec 2026
 BROWSER_PER_MIN = 0.004
@@ -128,14 +128,16 @@ def check_phone(typed: str) -> str:
     """The number in full form, if it is real, in a country this line can ring, and cheap enough."""
     kept = "+" + "".join(c for c in typed if c.isdigit())
     if not typed.strip().startswith("+") or not 9 <= len(kept) <= 16:
-        raise no(422, "Write the number with its country code, like +1 415 555 0123.")
+        raise no(422, "Write the number with its country code, like +353 87 123 4567.")
+    if kept.startswith("+1"):  # since 3 Aug 2026 Twilio lets only registered businesses ring +1 numbers from abroad (error 21216)
+        raise no(422, "It can't ring US or Canadian phones. Ring it instead: it's a US number, and you'll still see the call here.")
     twilio = client()
     found = twilio.lookups.v2.phone_numbers(kept).fetch()  # the basic lookup is free
     if not found.valid:
         raise no(422, "That doesn't look like a working phone number. Check it and try again.")
-    if found.phone_number == os.environ["TWILIO_NUMBER"] or kept[:5] in ("+1900", "+1976"):
+    if found.phone_number == os.environ["TWILIO_NUMBER"]:
         raise no(422, "It can't ring that number.")
-    allowed = os.environ.get("JUDGE_COUNTRIES", "US,CA,GB,IE,AU,DE,FR,IN,BR,IL,JP").split(",")
+    allowed = os.environ.get("JUDGE_COUNTRIES", "GB,IE,AU,DE,FR,IN,BR,IL,JP").split(",")
     price = twilio.pricing.v2.voice.numbers(found.phone_number).fetch(origination_number=os.environ["TWILIO_NUMBER"])
     dearest = max((float(p["current_price"]) for p in price.outbound_call_prices), default=99)
     if found.country_code not in allowed or dearest > MAX_PER_MIN:
@@ -200,6 +202,16 @@ def browser(request: Request) -> dict:
     token = AccessToken(os.environ["TWILIO_ACCOUNT_SID"], os.environ["TWILIO_API_KEY"], os.environ["TWILIO_API_SECRET"], identity="judge", ttl=120)
     token.add_grant(VoiceGrant(outgoing_application_sid=os.environ["TWIML_APP_SID"]))
     return {"watch": feed.id, "code_word": feed.code_word, "token": token.to_jwt()}
+
+
+@router.post("/dial")
+def dial(request: Request) -> dict:
+    """For someone who will ring the line: four numbers to key in, so this page can follow their call."""
+    from_our_page(request)
+    LIMITS.visit(visitor(request))
+    feed = open_feed("dialled in")
+    give_pin(feed)
+    return {"watch": feed.id, "pin": feed.pin}
 
 
 @router.get("/watch/{feed_id}")

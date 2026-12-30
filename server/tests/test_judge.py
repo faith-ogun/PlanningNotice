@@ -15,13 +15,13 @@ import register
 from test_call import APP, TOKEN, URL, sign
 
 SITE = {"origin": "https://planningnotice.web.app"}
-PHONE = "+14155550123"
+PHONE = "+442079460123"
 
 
 class PretendTwilio:
     def __init__(self):
         self.listed, self.rung, self.money = [], [], "38.00"
-        self.country, self.valid, self.price = "US", True, "0.014"
+        self.country, self.valid, self.price = "GB", True, "0.0158"
         self.calls = Thing(list=lambda **_: list(self.listed), create=lambda **k: self.rung.append(k))
         self.balance = Thing(fetch=lambda: Thing(balance=self.money))
         look = lambda number: Thing(fetch=lambda: Thing(valid=self.valid, country_code=self.country, phone_number=number))
@@ -59,7 +59,7 @@ def ring(page, phone=PHONE, mine=True, headers=SITE):
 
 
 def test_it_rings_the_number_that_was_typed(page, twilio):
-    reply = ring(page, "+1 (415) 555-0123")
+    reply = ring(page, "+44 (20) 7946-0123")
     assert reply.status_code == 200 and reply.json()["code_word"] in feeds.CODE_WORDS
     call = twilio.rung[0]
     assert call["to"] == PHONE and call["time_limit"] <= 260 and call["url"].endswith(reply.json()["watch"])
@@ -92,13 +92,13 @@ def test_it_can_be_closed(page, twilio, monkeypatch):
     assert ring(page).status_code == 503 and not twilio.rung
 
 
-@pytest.mark.parametrize("country, price, valid", [("JM", "0.43", True), ("US", "0.90", True), ("US", "0.014", False), ("CU", "0.10", True)])
+@pytest.mark.parametrize("country, price, valid", [("GB", "0.90", True), ("GB", "0.0158", False), ("CU", "0.10", True)])
 def test_dear_wrong_or_far_numbers_are_refused(page, twilio, country, price, valid):
     twilio.country, twilio.price, twilio.valid = country, price, valid
     assert ring(page).status_code == 422 and not twilio.rung
 
 
-@pytest.mark.parametrize("phone", ["4155550123", "", "+1", "+19005550123", "+16315550000", "+1415555012345678"])
+@pytest.mark.parametrize("phone", ["2079460123", "", "+4", "+16315550000", "+4420794601234567890"])
 def test_numbers_it_never_rings(page, twilio, phone):
     assert ring(page, phone).status_code == 422 and not twilio.rung
 
@@ -245,3 +245,48 @@ def test_on_the_hosted_server_nothing_said_is_written_down(page, monkeypatch, tm
     printed = capsys.readouterr().out
     assert not list(tmp_path.glob("call-*")) and "secret" not in printed
     assert json.loads(printed.strip().splitlines()[-1])["turns"] == 1
+
+
+@pytest.mark.parametrize("phone", ["+1 415 555 0123", "+16045550123"])
+def test_us_and_canadian_phones_are_told_to_ring_in(page, twilio, phone):
+    """Twilio refuses +1 numbers from an account without a registered business (30 Dec 2026)."""
+    reply = ring(page, phone)
+    assert reply.status_code == 422 and "Ring it instead" in reply.json()["detail"] and not twilio.rung
+
+
+def dialled(page, keys, wait=0.2):
+    """Someone rings the line and keys these in. Returns what the line said back."""
+    with page.websocket_connect("/relay", headers=sign("wss://calls.test/relay", {})) as ws:
+        ws.send_text(json.dumps({"type": "setup", "callSid": "CA1", "customParameters": {"hello": "Hello.", "dialled": "yes"}}))
+        for key in keys:
+            ws.send_text(json.dumps({"type": "dtmf", "digit": key}))
+        said = json.loads(ws.receive_text())["token"].strip()
+        ws.send_text(json.dumps({"type": "prompt", "voicePrompt": "Go on.", "last": True}))
+        while not json.loads(ws.receive_text())["last"]:
+            pass
+        time.sleep(wait)
+    return said
+
+
+def test_ringing_in_with_the_four_numbers_shows_the_call_on_the_page(page, twilio):
+    got = page.post("/api/judge/dial", headers=SITE).json()
+    assert len(got["pin"]) == 4
+    assert dialled(page, got["pin"]) == server.FOUND_PAGE
+    seen = watched(page, got)
+    assert seen["over"] and any("Go on." == e.get("text") for e in seen["events"])
+    assert dialled(page, got["pin"]) == server.NO_PAGE  # the numbers work once
+
+
+def test_wrong_numbers_still_get_the_call(page, twilio):
+    assert dialled(page, "0000") == server.NO_PAGE
+
+
+def test_two_pages_never_share_numbers(page, twilio, monkeypatch):
+    monkeypatch.setattr(feeds, "FEEDS", feeds.FEEDS)
+    pins = [page.post("/api/judge/dial", headers=SITE).json()["pin"] for _ in range(40)]
+    assert len(set(pins)) == 40
+
+
+def test_the_line_asks_for_the_numbers_when_someone_rings_in(page, twilio):
+    said = voice(page, {"CallSid": "CA1", "Direction": "inbound", "From": PHONE}).text
+    assert "key in the four numbers" in said and 'name="dialled"' in said

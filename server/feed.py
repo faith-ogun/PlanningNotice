@@ -38,6 +38,7 @@ class Feed:
         self.id = secrets.token_urlsafe(18)
         self.how = how
         self.code_word = secrets.choice(CODE_WORDS)
+        self.pin = ""  # keyed in by someone who rings the line, so their page can follow the call
         self.made = time.monotonic()
         self.connected: float | None = None
         self.over = False
@@ -102,6 +103,16 @@ class Feed:
 
 
 FEEDS: dict[str, Feed] = {}
+
+
+def with_pin(pin: str) -> Feed | None:
+    """The page waiting for a call with these numbers. Each set of numbers works once."""
+    return next((f for f in FEEDS.values() if f.pin and f.pin == pin and not f.connected and time.monotonic() - f.made < KEPT_FOR), None)
+
+
+def give_pin(feed: Feed) -> None:
+    while not feed.pin or sum(f.pin == feed.pin for f in FEEDS.values()) > 1:
+        feed.pin = f"{secrets.randbelow(9000) + 1000}"
 
 
 def open_feed(how: str) -> Feed:

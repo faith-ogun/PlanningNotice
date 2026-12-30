@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Check, Copy, Database, FileText, Hand, KeyRound, Loader2, MessageCircleQuestion, Mic, MicOff, Phone, PhoneCall, PhoneOff, Printer, ShieldQuestion, type LucideIcon } from 'lucide-react'
+import { Check, Copy, Database, FileText, Hand, KeyRound, Loader2, MessageCircleQuestion, Mic, MicOff, Phone, PhoneCall, PhoneForwarded, PhoneOff, Printer, ShieldQuestion, type LucideIcon } from 'lucide-react'
 import { BIG, type Category, type Dataset } from '../data/applications'
 import { DEMO_AUTHORITY, DEMO_REF, RESIDENT } from '../data/demo'
 import { MapView } from '../components/MapView'
 import { SiteFooter, SiteNav } from '../site/SiteChrome'
 import { useTop } from '../site/DocPage'
-import { useJudgeCall, type FeedEvent, type JudgeCall } from './useJudgeCall'
+import { useJudgeCall, type FeedEvent, type JudgeCall, type Way } from './useJudgeCall'
 
 const ON = new Set<Category>(BIG)
 const RINGS = [{ km: RESIDENT.bigWithinKm, label: '5 km · anything big' }]
@@ -51,19 +51,21 @@ export function Judge({ data }: { data: Dataset | null }) {
 /* ---------------------------------------------------------------- starting a call */
 
 function Start({ call, busy }: { call: JudgeCall; busy: boolean }) {
-  const [way, setWay] = useState<'browser' | 'phone'>('browser')
+  const [way, setWay] = useState<Way>('browser')
   const [phone, setPhone] = useState('')
   const [mine, setMine] = useState(false)
   const closed = call.line != null && !call.line.open
+  const northAmerica = /^\+\s*1/.test(phone.trim())
   const full = /^\+\d{8,15}$/.test(phone.replace(/[^\d+]/g, ''))
 
   return (
     <section aria-label="Start the call" className="rounded-2xl border border-hair bg-panel p-5 shadow-[var(--shadow-panel)] sm:p-6">
-      <div role="tablist" aria-label="How to take the call" className="grid grid-cols-2 gap-1 rounded-xl bg-paper p-1">
+      <div role="tablist" aria-label="How to take the call" className="grid grid-cols-3 gap-1 rounded-xl bg-paper p-1">
         {(
           [
-            ['browser', 'In the browser', Mic],
-            ['phone', 'Ring my phone', Phone],
+            ['browser', 'Browser', Mic],
+            ['dial', 'I’ll ring it', PhoneForwarded],
+            ['phone', 'Ring me', Phone],
           ] as const
         ).map(([k, label, Icon]) => (
           <button
@@ -71,7 +73,10 @@ function Start({ call, busy }: { call: JudgeCall; busy: boolean }) {
             role="tab"
             aria-selected={way === k}
             disabled={busy}
-            onClick={() => setWay(k)}
+            onClick={() => {
+              setWay(k)
+              if (k === 'dial' && call.phase !== 'waiting' && !closed && call.line?.dial_in) void call.readyToDial()
+            }}
             className={`flex items-center justify-center gap-2 whitespace-nowrap rounded-lg px-2 py-2.5 font-bold transition ${way === k ? 'bg-panel text-forest-deep shadow-[var(--shadow-panel)]' : 'text-slate hover:text-ink disabled:opacity-50'}`}
           >
             <Icon className="size-[1.1rem] shrink-0 max-sm:hidden" /> {label}
@@ -94,12 +99,14 @@ function Start({ call, busy }: { call: JudgeCall; busy: boolean }) {
           </button>
           <p className="mt-3 leading-snug text-slate">Works in any country. Your browser will ask to use the microphone, and earphones help.</p>
         </div>
+      ) : way === 'dial' ? (
+        <Dial call={call} busy={busy} />
       ) : (
         <form
           className="mt-5"
           onSubmit={(e) => {
             e.preventDefault()
-            if (full && mine && !busy) void call.ringMe(phone)
+            if (full && mine && !busy && !northAmerica) void call.ringMe(phone)
           }}
         >
           <label htmlFor="judge-phone" className="font-bold">
@@ -111,18 +118,27 @@ function Start({ call, busy }: { call: JudgeCall; busy: boolean }) {
             autoComplete="tel"
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
-            placeholder="+1 415 555 0123"
+            placeholder="+353 87 123 4567"
             className="mt-1.5 w-full rounded-xl border border-hair-strong px-3.5 py-3 text-lg outline-none focus:border-forest"
           />
           <label className="mt-3 flex cursor-pointer items-start gap-2.5 leading-snug">
             <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} className="mt-0.5 size-5 shrink-0 accent-[#106833]" />
             <span>This is my own phone, and an automated call to it now is fine.</span>
           </label>
-          <button disabled={!full || !mine || busy} className={`${MAIN} mt-4 w-full`}>
+          {northAmerica && (
+            <p className="pn-rise mt-3 rounded-xl bg-amber-soft px-4 py-3 text-amber-ink">
+              It can't ring US or Canadian phones.{' '}
+              <button type="button" onClick={() => (setWay('dial'), void call.readyToDial())} className="font-bold underline">
+                Ring it instead
+              </button>
+              : it's a US number, and the call still shows here.
+            </p>
+          )}
+          <button disabled={!full || !mine || busy || northAmerica} className={`${MAIN} mt-4 w-full`}>
             {call.phase === 'starting' && call.how === 'phone' ? <Loader2 className="size-5 animate-spin" /> : <Phone className="size-5" />}
             Ring me now
           </button>
-          <p className="mt-3 leading-snug text-slate">Rings straight away from +1 631 658 3702, up to 3 times a day. This page doesn't keep your number.</p>
+          <p className="mt-3 leading-snug text-slate">Rings phones in Ireland, the UK, Australia, Germany, France, India, Brazil, Israel and Japan, up to 3 times a day. This page doesn't keep your number.</p>
         </form>
       )}
 
@@ -131,12 +147,40 @@ function Start({ call, busy }: { call: JudgeCall; busy: boolean }) {
           {call.problem}
         </p>
       )}
-      {!closed && call.line?.dial_in && (
-        <p className="mt-4 border-t border-hair pt-4 text-slate">
-          Or ring the line yourself: <a href={`tel:${call.line.dial_in.replace(/[^\d+]/g, '')}`} className="whitespace-nowrap font-bold text-forest hover:underline">{call.line.dial_in}</a>
-        </p>
-      )}
     </section>
+  )
+}
+
+function Dial({ call, busy }: { call: JudgeCall; busy: boolean }) {
+  const number = call.line?.dial_in ?? ''
+  if (!number) return <p className="mt-5 leading-snug text-slate">The number isn't switched on yet. Take the call in the browser: it's the same call.</p>
+  return (
+    <ol className="mt-5 grid gap-4">
+      <li>
+        <div className="font-bold">1. Ring this number from any phone</div>
+        <a href={`tel:${number.replace(/[^\d+]/g, '')}`} className={`${MAIN} mt-2 w-full whitespace-nowrap font-mono text-[1.15rem] tabular`}>
+          <Phone className="size-5 shrink-0" /> {number}
+        </a>
+        <p className="mt-2 leading-snug text-slate">It's a US number, so your own phone company's rate applies.</p>
+      </li>
+      <li>
+        <div className="font-bold">2. When it answers, key in</div>
+        {call.pin ? (
+          <div aria-label={`Key in ${call.pin.split('').join(' ')}`} className="mt-2 grid grid-cols-4 gap-2">
+            {call.pin.split('').map((d, i) => (
+              <span key={i} className="rounded-xl border-2 border-forest bg-forest-soft py-2 text-center font-mono text-[1.9rem] font-semibold text-forest-deep">
+                {d}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <button onClick={call.readyToDial} disabled={busy} className={`${QUIET} mt-2`}>
+            {call.phase === 'starting' && <Loader2 className="size-4 animate-spin" />} Get four numbers
+          </button>
+        )}
+        <p className="mt-2 leading-snug text-slate">Then the call and your letter show here as you talk.</p>
+      </li>
+    </ol>
   )
 }
 
@@ -180,6 +224,7 @@ function TryThese({ events }: { events: FeedEvent[] }) {
 
 const STATE: Record<JudgeCall['phase'], { label: string; tone: string }> = {
   idle: { label: 'Waiting for you', tone: 'bg-hair text-slate' },
+  waiting: { label: 'Waiting for your call', tone: 'bg-amber-soft text-amber-ink' },
   starting: { label: 'Setting up', tone: 'bg-amber-soft text-amber-ink' },
   ringing: { label: 'Ringing your phone', tone: 'bg-amber-soft text-amber-ink' },
   connected: { label: 'On the call', tone: 'bg-forest-soft text-forest-deep' },
@@ -195,14 +240,14 @@ function Live({ call, data }: { call: JudgeCall; data: Dataset | null }) {
   return (
     <section aria-label="The call" className="overflow-hidden rounded-2xl border border-hair bg-panel shadow-[var(--shadow-panel)]">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-hair px-5 py-4">
-        <span className={`grid size-11 shrink-0 place-items-center rounded-xl ${phase === 'ended' || phase === 'idle' ? 'bg-hair text-slate' : 'bg-forest text-white'}`}>
+        <span className={`grid size-11 shrink-0 place-items-center rounded-xl ${phase === 'ended' || phase === 'idle' || phase === 'waiting' ? 'bg-hair text-slate' : 'bg-forest text-white'}`}>
           {phase === 'ended' ? <PhoneOff className="size-5" /> : <Phone className={`size-5 ${phase === 'ringing' ? 'pn-ring' : ''}`} />}
         </span>
         <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1 font-semibold ${state.tone}`}>
           <span className={`size-2 rounded-full bg-current ${phase === 'ringing' || phase === 'connected' ? 'pn-pulse' : ''}`} />
           {state.label}
         </span>
-        {phase !== 'idle' && phase !== 'starting' && <span className="font-mono text-lg font-semibold tabular">{time}</span>}
+        {(phase === 'connected' || phase === 'ended') && <span className="font-mono text-lg font-semibold tabular">{time}</span>}
         {call.codeWord && phase !== 'idle' && (
           <span className="pn-rise inline-flex items-center gap-2 text-slate">
             <KeyRound className="size-4 text-forest" /> Code word: <b className="text-lg text-forest-deep">{call.codeWord}</b>
@@ -288,7 +333,7 @@ function Transcript({ call }: { call: JudgeCall }) {
         {turns.length === 0 && (
           <div className="grid h-full place-items-center text-center">
             <p className="max-w-[19rem] text-[1.05rem] leading-relaxed text-slate">
-              {call.phase === 'ringing' ? 'Pick up when your phone rings. The number is +1 631 658 3702.' : 'What you both say appears here, as you say it.'}
+              {call.phase === 'ringing' ? 'Pick up when your phone rings. The number is +1 631 658 3702.' : call.phase === 'waiting' ? `Ring the number, then key in ${call.pin} when it answers.` : 'What you both say appears here, as you say it.'}
             </p>
           </div>
         )}

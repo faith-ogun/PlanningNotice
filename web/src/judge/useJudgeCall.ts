@@ -10,8 +10,10 @@ export type FeedEvent =
   | { kind: 'fact'; label: string; value: string; source: string; at: number }
   | { kind: 'letter'; text: string; at: number }
 
+export type Way = 'browser' | 'dial' | 'phone'
 export type LineStatus = { open: boolean; why: string; dial_in: string; minutes: number }
-export type Phase = 'idle' | 'starting' | 'ringing' | 'connected' | 'ended'
+/** `waiting`: the page has shown the number and four digits, and the call has not come in yet. */
+export type Phase = 'idle' | 'waiting' | 'starting' | 'ringing' | 'connected' | 'ended'
 
 const NOT_LIVE: LineStatus = { open: false, why: 'The test line is not switched on yet.', dial_in: '', minutes: 4 }
 
@@ -26,8 +28,9 @@ async function ask<T>(path: string, body?: unknown): Promise<T> {
 export function useJudgeCall() {
   const [line, setLine] = useState<LineStatus | null>(null)
   const [phase, setPhase] = useState<Phase>('idle')
-  const [how, setHow] = useState<'phone' | 'browser'>('browser')
+  const [how, setHow] = useState<Way>('browser')
   const [codeWord, setCodeWord] = useState('')
+  const [pin, setPin] = useState('')
   const [events, setEvents] = useState<FeedEvent[]>([])
   const [problem, setProblem] = useState('')
   const [clock, setClock] = useState(0)
@@ -46,10 +49,15 @@ export function useJudgeCall() {
     return () => clearInterval(t)
   }, [phase])
 
-  const watch = useCallback(async (id: string, mine: number) => {
+  const watch = useCallback(async (id: string, mine: number, giveUpAfter = Infinity) => {
     let next = 0
+    const began = Date.now()
     let misses = 0
     while (run.current === mine) {
+      if (next === 0 && Date.now() - began > giveUpAfter) {
+        setPin('')
+        return setPhase('idle')
+      }
       try {
         const got = await ask<{ events: FeedEvent[]; next: number; over: boolean }>(`watch/${id}?after=${next}`)
         if (run.current !== mine) return
@@ -67,13 +75,15 @@ export function useJudgeCall() {
     }
   }, [])
 
-  const begin = (via: 'phone' | 'browser') => {
+  const begin = (via: Way) => {
     run.current += 1
     setHow(via)
     setEvents([])
     setProblem('')
     setClock(0)
     setMuted(false)
+    setCodeWord('')
+    setPin('')
     setPhase('starting')
     return run.current
   }
@@ -90,6 +100,19 @@ export function useJudgeCall() {
       setCodeWord(got.code_word)
       setPhase('ringing')
       void watch(got.watch, mine)
+    } catch (e) {
+      failed(e)
+    }
+  }
+
+  /** Four digits to key in, so this page can follow a call made from any phone. */
+  const readyToDial = async () => {
+    const mine = begin('dial')
+    try {
+      const got = await ask<{ watch: string; pin: string }>('dial', {})
+      setPin(got.pin)
+      setPhase('waiting')
+      void watch(got.watch, mine, 10 * 60_000)
     } catch (e) {
       failed(e)
     }
@@ -141,6 +164,7 @@ export function useJudgeCall() {
     phase,
     how,
     codeWord,
+    pin,
     problem,
     clock,
     muted,
@@ -148,6 +172,7 @@ export function useJudgeCall() {
     hearing: last?.kind === 'hearing' ? last.text : '',
     letter: events.filter((e) => e.kind === 'letter').at(-1)?.text ?? '',
     ringMe,
+    readyToDial,
     talkHere,
     hangUp,
     mute,

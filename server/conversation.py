@@ -30,7 +30,7 @@ def asked_for_greeting(code_word: str) -> str:
 
 
 def rang_us_greeting() -> str:
-    return "Hello, this is Planning Notice, an automated planning line. I'll talk to you as if you lived near Knockcroghery, in Roscommon. Have you a minute?"
+    return "Hello, this is Planning Notice, an automated planning line. If you have our website open, key in the four numbers you see there. I'll talk to you as if you lived near Knockcroghery, in Roscommon. Have you a minute?"
 
 
 def news(app: Application) -> list[str]:

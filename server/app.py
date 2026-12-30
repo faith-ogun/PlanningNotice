@@ -24,7 +24,7 @@ import spend
 from backup import plain
 from brain import CHANGING, HOLDING, WRITING, Brain, Draft, Token, by_code
 from conversation import Call, asked_for_greeting, greeting, rang_us_greeting
-from feed import FEEDS, shown_facts
+from feed import FEEDS, shown_facts, with_pin
 
 HERE = pathlib.Path(__file__).resolve().parent
 load_dotenv(HERE / ".env")
@@ -43,6 +43,8 @@ HEAR_OUT = 1.2  # seconds to wait for the rest when a sentence stops on a word t
 UNFINISHED = re.compile(r"\b(the|an?|of|and|my|our|his|her|their|to|about|with|for|from|because|but|or|if|is|are|was|i'm|i'd|it's)[\s,]*$", re.I)
 SMALL_TALK = [*HOLDING, WRITING, CHANGING]  # said to fill a gap, so hearing one is not hearing an answer
 
+FOUND_PAGE = "Got you. Our call will show on your screen now. Have you a minute?"
+NO_PAGE = "I don't know those numbers, but we can talk all the same. Have you a minute?"
 STILL_THERE, LEAVING = "Are you still there?", "I'll leave you be, so. Goodbye."
 TIME_UP = "That's all the time there is on a test call. Thanks for trying it. Goodbye."
 QUIET_FOR = 20  # seconds with nobody speaking before it asks, and again before it goes: a voicemail costs money too
@@ -98,11 +100,11 @@ async def voice(request: Request) -> Response:
     if not from_twilio(f"{public_url()}/voice{query}", form, request.headers.get("X-Twilio-Signature")):
         return Response(status_code=403)
     feed = FEEDS.get(request.query_params.get("watch") or form.get("watch", ""))
-    hello = greeting(CODE_WORD)
+    hello, dialled = greeting(CODE_WORD), ""
     if feed:
         hello = asked_for_greeting(feed.code_word)
     elif form.get("Direction") == "inbound" and not str(form.get("From", "")).startswith("client:"):
-        hello = rang_us_greeting()
+        hello, dialled = rang_us_greeting(), "yes"
         if why := await asyncio.to_thread(judge.LIMITS.closed):
             return Response(f'<?xml version="1.0" encoding="UTF-8"?><Response><Say language="en-GB">{escape(why)} Goodbye.</Say><Hangup/></Response>', media_type="text/xml")
     attributes = {
@@ -125,7 +127,7 @@ async def voice(request: Request) -> Response:
     if os.environ.get("REHEARSAL"):  # test calls may try other settings; never set for real ones
         attributes.update({k: v for k, v in form.items() if k in ("interruptSensitivity", "echoPromptFiltering", "ignoreBackchannel", "turnMinSilence", "speechTimeout")})
     relay = " ".join(f"{k}={quoteattr(v)}" for k, v in attributes.items())
-    told = "".join(f"<Parameter name={quoteattr(k)} value={quoteattr(v)}/>" for k, v in {"hello": hello, "watch": feed.id if feed else ""}.items() if v)
+    told = "".join(f"<Parameter name={quoteattr(k)} value={quoteattr(v)}/>" for k, v in {"hello": hello, "watch": feed.id if feed else "", "dialled": dialled}.items() if v)
     xml = f'<?xml version="1.0" encoding="UTF-8"?><Response><Connect><ConversationRelay {relay}>{told}</ConversationRelay></Connect></Response>'
     return Response(xml, media_type="text/xml")
 
@@ -198,6 +200,7 @@ async def relay(ws: WebSocket) -> None:
     feed = None  # the judge's page, when there is one watching
     quiet_since: float | None = None  # when the last voice stopped
     asked_still_there = False
+    dialled_in, digits = False, ""
 
     async def send(message: dict) -> None:
         log("out", message)
@@ -290,6 +293,7 @@ async def relay(ws: WebSocket) -> None:
             kind = message.get("type")
             if kind == "setup":
                 told = message.get("customParameters") or {}
+                dialled_in = bool(told.get("dialled"))
                 if hello := told.get("hello"):
                     call.saying = [hello]
                     brain.history[-1]["parts"][0]["text"] = hello
@@ -297,6 +301,16 @@ async def relay(ws: WebSocket) -> None:
                     feed.facts = shown_facts(call.app)
                     feed.status("connected")
                     feed.says(hello or greeting(CODE_WORD))
+            elif kind == "dtmf" and dialled_in and not feed:  # the four numbers on their screen
+                quiet_since, asked_still_there = time.monotonic(), False
+                digits += str(message.get("digit", ""))
+                if len(digits) >= 4:
+                    if feed := with_pin(digits[:4]):
+                        feed.facts = shown_facts(call.app)
+                        feed.status("connected")
+                    digits = ""
+                    await say_alone(FOUND_PAGE if feed else NO_PAGE)
+                continue
             elif kind == "info" and message.get("name") == "agentSpeaking":
                 quiet_since = time.monotonic() if message.get("value") == "off" else None
             elif kind == "info" and message.get("name") == "tokensPlayed":
