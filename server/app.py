@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import json
 import os
@@ -10,20 +11,25 @@ import pathlib
 import re
 import secrets
 import time
-from xml.sax.saxutils import quoteattr
+from collections.abc import AsyncIterator
+from xml.sax.saxutils import escape, quoteattr
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from twilio.request_validator import RequestValidator
 
+import judge
 import register
+import spend
 from backup import plain
-from brain import CHANGING, HOLDING, WRITING, Brain, Draft, by_code
-from conversation import Call, greeting
+from brain import CHANGING, HOLDING, WRITING, Brain, Draft, Token, by_code
+from conversation import Call, asked_for_greeting, greeting, rang_us_greeting
+from feed import FEEDS, shown_facts
 
 HERE = pathlib.Path(__file__).resolve().parent
 load_dotenv(HERE / ".env")
 LOGS = HERE / "logs"
+HOSTED = bool(os.environ.get("K_SERVICE"))  # on Google Cloud Run
 
 COUNCIL = os.environ.get("DEMO_COUNCIL", "Roscommon County Council")
 NUMBER = os.environ.get("DEMO_NUMBER", "2660613")
@@ -37,11 +43,42 @@ HEAR_OUT = 1.2  # seconds to wait for the rest when a sentence stops on a word t
 UNFINISHED = re.compile(r"\b(the|an?|of|and|my|our|his|her|their|to|about|with|for|from|because|but|or|if|is|are|was|i'm|i'd|it's)[\s,]*$", re.I)
 SMALL_TALK = [*HOLDING, WRITING, CHANGING]  # said to fill a gap, so hearing one is not hearing an answer
 
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+STILL_THERE, LEAVING = "Are you still there?", "I'll leave you be, so. Goodbye."
+TIME_UP = "That's all the time there is on a test call. Thanks for trying it. Goodbye."
+QUIET_FOR = 20  # seconds with nobody speaking before it asks, and again before it goes: a voicemail costs money too
+
+@contextlib.asynccontextmanager
+async def watch_the_meter(_: FastAPI) -> AsyncIterator[None]:
+    """On the hosted server, the day's AI stop goes by Google's own meter, so a restart cannot reset it."""
+    async def every_five_minutes() -> None:
+        while True:
+            with contextlib.suppress(Exception):  # the server's own count still holds if Google can't be asked
+                spend.GOOGLE["eur"] = await asyncio.to_thread(spend.google_today, os.environ["AI_PROJECT"], Token.get())
+            await asyncio.sleep(300)
+
+    reading = asyncio.create_task(every_five_minutes()) if HOSTED and os.environ.get("AI_PROJECT") else None
+    yield
+    if reading:
+        reading.cancel()
+
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=watch_the_meter)
+app.include_router(judge.router)
 
 
 def public_url() -> str:
     return os.environ.get("PUBLIC_URL", "").rstrip("/")
+
+
+_record: dict[str, tuple[float, register.Application]] = {}
+
+
+def record() -> register.Application:
+    """The application this line talks about, looked up at most every six hours."""
+    key = f"{COUNCIL} {NUMBER}"
+    if key not in _record or time.monotonic() - _record[key][0] > 6 * 3600:
+        _record[key] = (time.monotonic(), register.fetch(COUNCIL, NUMBER, HOME))
+    return _record[key][1]
 
 
 def from_twilio(url: str, params: dict, signature: str | None) -> bool:
@@ -57,11 +94,20 @@ def health() -> dict:
 @app.post("/voice")
 async def voice(request: Request) -> Response:
     form = dict(await request.form())
-    if not from_twilio(f"{public_url()}/voice", form, request.headers.get("X-Twilio-Signature")):
+    query = f"?{request.url.query}" if request.url.query else ""
+    if not from_twilio(f"{public_url()}/voice{query}", form, request.headers.get("X-Twilio-Signature")):
         return Response(status_code=403)
+    feed = FEEDS.get(request.query_params.get("watch") or form.get("watch", ""))
+    hello = greeting(CODE_WORD)
+    if feed:
+        hello = asked_for_greeting(feed.code_word)
+    elif form.get("Direction") == "inbound" and not str(form.get("From", "")).startswith("client:"):
+        hello = rang_us_greeting()
+        if why := await asyncio.to_thread(judge.LIMITS.closed):
+            return Response(f'<?xml version="1.0" encoding="UTF-8"?><Response><Say language="en-GB">{escape(why)} Goodbye.</Say><Hangup/></Response>', media_type="text/xml")
     attributes = {
         "url": public_url().replace("https://", "wss://") + "/relay",
-        "welcomeGreeting": greeting(CODE_WORD),
+        "welcomeGreeting": hello,
         "language": "en-GB",
         "interruptible": "any",
         # On the first real call the line heard its own voice through the speaker and stopped itself.
@@ -79,21 +125,51 @@ async def voice(request: Request) -> Response:
     if os.environ.get("REHEARSAL"):  # test calls may try other settings; never set for real ones
         attributes.update({k: v for k, v in form.items() if k in ("interruptSensitivity", "echoPromptFiltering", "ignoreBackchannel", "turnMinSilence", "speechTimeout")})
     relay = " ".join(f"{k}={quoteattr(v)}" for k, v in attributes.items())
-    xml = f'<?xml version="1.0" encoding="UTF-8"?><Response><Connect><ConversationRelay {relay}/></Connect></Response>'
+    told = "".join(f"<Parameter name={quoteattr(k)} value={quoteattr(v)}/>" for k, v in {"hello": hello, "watch": feed.id if feed else ""}.items() if v)
+    xml = f'<?xml version="1.0" encoding="UTF-8"?><Response><Connect><ConversationRelay {relay}>{told}</ConversationRelay></Connect></Response>'
     return Response(xml, media_type="text/xml")
 
 
+@app.post("/status")
+async def call_status(request: Request) -> Response:
+    """Twilio says how the ringing is going, for the judge's page."""
+    form = dict(await request.form())
+    if not from_twilio(f"{public_url()}/status?{request.url.query}", form, request.headers.get("X-Twilio-Signature")):
+        return Response(status_code=403)
+    if feed := FEEDS.get(request.query_params.get("watch", "")):
+        state = form.get("CallStatus", "")
+        if state == "ringing":
+            feed.status("ringing")
+        elif state in ("no-answer", "busy", "failed", "canceled"):
+            feed.status("ended", {"no-answer": "Nobody picked up.", "busy": "That phone was busy."}.get(state, "The call didn't get through."))
+        elif state == "completed":
+            feed.status("ended")
+    return Response(status_code=204)
+
+
 class Log:
-    """One line per event with the seconds since pick-up. Phone numbers and account details are never written."""
+    """One line per event with the seconds since pick-up. Phone numbers and account details are never written.
+
+    On the hosted server nothing anyone says is written down: only `summary`, which holds counts and times.
+    """
 
     PRIVATE = {"from", "to", "forwardedFrom", "callerName", "accountSid", "customParameters", "sessionId", "parentCallSid"}
 
     def __init__(self) -> None:
-        LOGS.mkdir(exist_ok=True)
         self.start = time.monotonic()
+        self.turns = 0
+        if not HOSTED:
+            LOGS.mkdir(exist_ok=True)
         self.path = LOGS / time.strftime(f"call-%Y%m%d-%H%M%S-{secrets.token_hex(2)}.jsonl")  # calls can start together
 
+    def summary(self, **counts) -> None:
+        if HOSTED:
+            print(json.dumps({"message": "call ended", "seconds": round(time.monotonic() - self.start), "turns": self.turns, **counts}), flush=True)
+
     def __call__(self, way: str, message: dict) -> None:
+        self.turns += message.get("type") == "prompt" and message.get("last", True)
+        if HOSTED:
+            return
         kept = {k: v for k, v in message.items() if k not in self.PRIVATE}
         with self.path.open("a", encoding="utf-8") as f:
             f.write(json.dumps({"t": round(time.monotonic() - self.start, 3), "way": way, **kept}, ensure_ascii=False) + "\n")
@@ -107,7 +183,7 @@ async def relay(ws: WebSocket) -> None:
         return
     await ws.accept()
     log = Log()
-    call = Call(register.fetch(COUNCIL, NUMBER, HOME), CODE_WORD)
+    call = Call(await asyncio.to_thread(record), CODE_WORD)
     call.saying = [greeting(CODE_WORD)]
     brain = Brain(call.app)
     brain.heard("user", "(answers the phone)")
@@ -119,10 +195,39 @@ async def relay(ws: WebSocket) -> None:
     draft: Draft | None = None
     drafts, so_far = 0, ""
     hearing_out = False
+    feed = None  # the judge's page, when there is one watching
+    quiet_since: float | None = None  # when the last voice stopped
+    asked_still_there = False
 
     async def send(message: dict) -> None:
         log("out", message)
+        if feed and message["type"] == "text" and message["token"].strip():
+            feed.writes(brain.letter)
+            feed.says(message["token"])
         await ws.send_text(json.dumps(message))
+
+    async def say_alone(line: str, leave: bool = False) -> None:
+        """Something the line says without being spoken to."""
+        call.saying = [line]
+        brain.heard("model", line)
+        await send({"type": "text", "token": line + " ", "last": True})
+        if leave:
+            await send({"type": "end"})
+
+    async def mind_the_clock() -> None:
+        nonlocal quiet_since, asked_still_there
+        began = time.monotonic()
+        while True:
+            await asyncio.sleep(0.5)
+            if speaking and not speaking.done():
+                continue
+            if feed and time.monotonic() - began > judge.MAX_MINUTES * 60:
+                return await say_alone(TIME_UP, leave=True)
+            if quiet_since and time.monotonic() - quiet_since > QUIET_FOR:
+                if asked_still_there:
+                    return await say_alone(LEAVING, leave=True)
+                asked_still_there, quiet_since = True, None
+                await say_alone(STILL_THERE)
 
     async def think_ahead(words: str) -> None:
         """Begin the AI's answer on the words so far. Nothing is said until Twilio says the caller has finished."""
@@ -177,11 +282,32 @@ async def relay(ws: WebSocket) -> None:
         log("ai", {"type": "spend", "eur": round(brain.meter.spent, 6), "calls": brain.meter.calls, "held": brain.held + 1, "backed_up": brain.backed_up, "early": bool(early)})
 
     warming = asyncio.create_task(brain.warm_up()) if brain.ready else None
+    minding = asyncio.create_task(mind_the_clock())
     try:
         while True:
             message = json.loads(await ws.receive_text())
             log("in", message)
             kind = message.get("type")
+            if kind == "setup":
+                told = message.get("customParameters") or {}
+                if hello := told.get("hello"):
+                    call.saying = [hello]
+                    brain.history[-1]["parts"][0]["text"] = hello
+                if feed := FEEDS.get(told.get("watch", "")):
+                    feed.facts = shown_facts(call.app)
+                    feed.status("connected")
+                    feed.says(hello or greeting(CODE_WORD))
+            elif kind == "info" and message.get("name") == "agentSpeaking":
+                quiet_since = time.monotonic() if message.get("value") == "off" else None
+            elif kind == "info" and message.get("name") == "tokensPlayed":
+                if feed:
+                    feed.spoken(message.get("value", ""))
+            elif kind in ("prompt", "dtmf"):
+                quiet_since, asked_still_there = time.monotonic(), False
+                if feed and kind == "prompt":
+                    feed.hears(message.get("voicePrompt", ""), message.get("last", True))
+            elif kind == "interrupt" and feed:
+                feed.cut_in(message.get("utteranceUntilInterrupt", ""))
             if kind == "info" and message.get("name") == "agentSpeaking" and message.get("value") == "on":
                 begun = True
             if kind == "prompt" and not message.get("last", True):
@@ -226,7 +352,10 @@ async def relay(ws: WebSocket) -> None:
         log("in", {"type": "closed"})
     finally:
         drop_draft()
-        for task in (speaking, warming):
+        if feed:
+            feed.status("ended")
+        log.summary(how=feed.how if feed else "dialled in", letter=bool(brain.letter), ai_calls=brain.meter.calls, ai_eur=round(brain.meter.spent, 4), code_stepped_in=brain.backed_up)
+        for task in (speaking, warming, minding):
             if task and not task.done():
                 task.cancel()
         await brain.http.aclose()

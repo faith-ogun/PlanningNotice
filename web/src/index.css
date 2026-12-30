@@ -274,3 +274,20 @@ body {
     transition: none;
   }
 }
+
+/* Printing the judges' page prints the letter and nothing else */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .pn-letter,
+  .pn-letter * {
+    visibility: visible;
+  }
+  .pn-letter {
+    position: absolute;
+    inset: 0;
+    box-shadow: none;
+    min-height: 90vh;
+  }
+}

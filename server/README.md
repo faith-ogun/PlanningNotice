@@ -28,6 +28,19 @@ python3 server/ring.py                # shows the price, rings after you type ye
 python3 server/ring.py +14155550123   # rings another number instead
 ```
 
+### The judges' page
+
+`#/judge` on the website gives anyone the call three ways: in the browser, on their own phone, or by ringing the line. The transcript, the facts with the field each came from, and the letter appear on the page as they are spoken (`feed.py`).
+
+Because the page is public, every way in goes through the limits in `judge.py`: a daily limit in dollars, 3 calls a day for a number, a balance it never goes below, a price check on each number before it rings, 4 minutes a call, and a goodbye when nobody speaks. The counts come from Twilio's own list of the day's calls, so a restart cannot reset them and no phone number is stored. Each call has its own code word, shown on the page and said in the first sentence.
+
+```bash
+python3 server/local.py               # the call server, reachable by Twilio
+npm --prefix web run dev              # then open http://localhost:5173/#/judge
+```
+
+`Dockerfile` is for Google Cloud Run, with one instance, because the page follows a call held in memory. There, nothing anyone says is written to a file or a log.
+
 ### Rehearse with a recorded caller
 
 `rehearse.py` rings the line with nobody on the phone. A hidden Chrome plays recorded lines through Twilio's browser calling, takes turns, cuts in, pauses mid-sentence and can add speakerphone echo. It prints what each side said and the silence the caller really heard, measured in the recording. It costs about $0.074 a minute and will not start a run that could take the total past `--max-usd`. The recorded voice is the Mac's own, so it runs on a Mac.

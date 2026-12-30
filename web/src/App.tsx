@@ -10,11 +10,12 @@ import { Technology } from './site/Technology'
 import { Security } from './site/Security'
 import { Terms } from './site/Terms'
 import { Privacy } from './site/Privacy'
+import { Judge } from './judge/Judge'
 
 type AppRoute = 'live' | 'applications' | 'signup'
-type SiteRoute = 'technology' | 'security' | 'terms' | 'privacy'
+type SiteRoute = 'judge' | 'technology' | 'security' | 'terms' | 'privacy'
 type Route = 'home' | SiteRoute | AppRoute
-const SITE: SiteRoute[] = ['technology', 'security', 'terms', 'privacy']
+const SITE: SiteRoute[] = ['judge', 'technology', 'security', 'terms', 'privacy']
 const NAV: [AppRoute, string, LucideIcon][] = [
   ['live', 'Live', Radio],
   ['applications', 'Register', List],
@@ -23,7 +24,7 @@ const NAV: [AppRoute, string, LucideIcon][] = [
 
 /**
  * Hash routes: #/ is the landing page (#/?s=how scrolls to a section), the site pages
- * #/technology, #/security, #/terms and #/privacy, then the app views #/live[/id],
+ * #/judge (take a test call), #/technology, #/security, #/terms and #/privacy, then the app views #/live[/id],
  * #/applications and #/signup. The old trust links (#/trust, #/?s=trust) open #/security.
  */
 function readRoute(): { route: Route; id: number | null; section: string | null } {
@@ -62,12 +63,15 @@ export default function App() {
     document.title =
       route === 'home'
         ? 'PlanningNotice · rings you when something is planned near your home'
+        : route === 'judge'
+          ? 'Try the call · PlanningNotice'
         : (SITE as string[]).includes(route)
           ? `${route[0].toUpperCase()}${route.slice(1)} · PlanningNotice`
           : `${NAV.find((n) => n[0] === route)?.[1]} · PlanningNotice`
   }, [route])
 
   if (route === 'home') return <Landing data={data} scrollTo={section} />
+  if (route === 'judge') return <Judge data={data} />
   if (route === 'technology') return <Technology data={data} />
   if (route === 'security') return <Security />
   if (route === 'terms') return <Terms />

@@ -1,8 +1,8 @@
-import { Ban, Clock, Globe, KeyRound, LifeBuoy, MapPin, MessageSquareText, Phone, RefreshCw, Server, SlidersHorizontal, UserRoundX, Users } from 'lucide-react'
+import { Ban, Clock, PhoneCall, Globe, KeyRound, LifeBuoy, MapPin, MessageSquareText, Phone, RefreshCw, Server, SlidersHorizontal, UserRoundX, Users } from 'lucide-react'
 import { REPO } from './SiteChrome'
 import { DocPage, Todo, useTop, type DocSection } from './DocPage'
 
-const UPDATED = '8 December 2026'
+const UPDATED = '30 December 2026'
 
 const KEEPS: [typeof Phone, string, string][] = [
   [Phone, 'Your phone number', 'To ring you, and to send you your draft.'],
@@ -28,6 +28,23 @@ const SECTIONS: DocSection[] = [
         <p>
           To show the pages, your browser fetches them from Firebase Hosting (Google), the fonts from Google Fonts and the map tiles from OpenFreeMap. Like any
           website, those services see your browser's IP address when it asks for a file.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: 'test-call',
+    icon: PhoneCall,
+    title: 'If you take a test call',
+    body: (
+      <>
+        <p>
+          On <a href="#/judge">Try the call</a>, the number you type is used to ring you once. PlanningNotice does not store it. Twilio, which places the call,
+          keeps its own record that the call was made.
+        </p>
+        <p>
+          Twilio turns what you say into text, and Google's Gemini writes some of the answers and the letter. The words shown on the page are held in memory
+          for up to 30 minutes and are not written to a file. The call is not recorded.
         </p>
       </>
     ),

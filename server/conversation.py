@@ -24,6 +24,15 @@ def greeting(code_word: str) -> str:
     )
 
 
+def asked_for_greeting(code_word: str) -> str:
+    """For a judge who asked for the call on the website. Anyone rung by mistake hears why, in the first sentence."""
+    return f"Hello, it's Planning Notice, an automated planning line. You asked for this call on our website, and your code word is {code_word}. Have you a minute?"
+
+
+def rang_us_greeting() -> str:
+    return "Hello, this is Planning Notice, an automated planning line. I'll talk to you as if you lived near Knockcroghery, in Roscommon. Have you a minute?"
+
+
 def news(app: Application) -> list[str]:
     """What the line has to tell, one fact to a sentence."""
     lines = ["There's a wind turbine planned near you." if app.is_turbine else "There's a planning application near you."]

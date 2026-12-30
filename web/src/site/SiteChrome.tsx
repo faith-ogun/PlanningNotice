@@ -12,7 +12,7 @@ export function Github({ className = '' }: { className?: string }) {
 
 export const REPO = 'https://github.com/faith-ogun/PlanningNotice'
 
-export type SitePage = 'home' | 'technology' | 'security' | 'terms' | 'privacy'
+export type SitePage = 'home' | 'judge' | 'technology' | 'security' | 'terms' | 'privacy'
 
 function scrollToId(id: string) {
   document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -38,6 +38,7 @@ export function SiteNav({ page }: { page: SitePage }) {
           How it works
         </a>
       )}
+      {pageLink('judge', 'Try the call')}
       {pageLink('security', 'Security')}
       {pageLink('technology', 'Technology')}
       <a href={REPO} target="_blank" rel="noreferrer" className={`${LINK} inline-flex items-center gap-1.5 text-slate`}>
@@ -86,6 +87,7 @@ export function SiteNav({ page }: { page: SitePage }) {
 }
 
 const FOOTER_PAGES: [string, string][] = [
+  ['#/judge', 'Try the call'],
   ['#/security', 'Security'],
   ['#/technology', 'Technology'],
   ['#/privacy', 'Privacy'],
